@@ -1,1 +1,0 @@
-Error generating report. Check logs.
