@@ -8,6 +8,7 @@
 
 ```text
 基础任务                  60
+完整任务轨迹               60
 真实微轨迹               720
 规范 next-action 样本  4,140
 训练 / 验证 / 测试     3,726 / 207 / 207
@@ -28,7 +29,7 @@ report    180
 
 ## 状态闭环
 
-所有完整审计轨迹第一轮均为：
+所有完整任务轨迹与微轨迹第一轮均为：
 
 ```json
 {
@@ -58,6 +59,8 @@ report    180
 
 每道题包含 12 个微场景：schema/质量画像、两种简单 baseline、输入路径错误、输出路径错误、占位实现修复、创建自检、修复自检、两种参数调整和最终报告。
 
+`trajectories.jsonl` 只保留每题的 `final_report` 完整链路，且最后一个动作必须是 report；`micro_trajectories.jsonl` 保存全部局部场景。微轨迹完成只表示局部教学目标完成，不能解释为整题完成。
+
 所有修改与调参场景都先真实产生运行错误，再执行 `read -> edit`。成功流程不会为了提供源码而额外 read；用于监督的目标动作全部经过执行器。
 
 ## Memory 文件描述
@@ -75,12 +78,12 @@ report    180
 
 ## 观测协议
 
-所有动作统一使用 `action/ok/results`。results 只含适用的 cmd、exit_code、原始 stdout 和原始 stderr；不再暴露 error_type、error_text、hash、字节数、files_changed 或 source_excerpt。文件变化仍由 harness 内部追踪，用于更新 summary，但不会进入模型上下文。
+所有动作统一使用 `action/ok/results`。results 只含适用的 cmd、exit_code、原始 stdout 和原始 stderr；不再暴露 error_type、error_text、hash、字节数、files_changed 或 source_excerpt。summary 只记录动作成败和 `stdout/stderr 已返回`，不复制其中的内容。文件变化仍由 harness 内部追踪，用于更新 summary，但不会进入模型上下文。
 
 ## 难度与长度
 
 - teacher code/edit 文件最短 17 行、最长 79 行、平均 48.20 行。
-- 完整序列 token：median 2,054.5，p95 3,574，max 3,995。
+- 完整序列 token：median 1,992.5，p95 3,523，max 3,919。
 - Assistant 生成目标：median 341，p95 1,035，max 1,115。
 - 没有样本超过 32K 上下文或 8K 输出上限。
 
@@ -91,7 +94,8 @@ report    180
 - 训练：`data/sft1/messages/train.jsonl`
 - checkpoint 选择：`data/sft1/messages/valid.jsonl`
 - 最终评估：`data/sft1/messages/test.jsonl`
-- 审计：`data/sft1/trajectories.jsonl`
+- 完整任务审计：`data/sft1/trajectories.jsonl`
+- 局部场景审计：`data/sft1/micro_trajectories.jsonl`
 - 二次加工：`data/sft1/samples.jsonl`
 
 训练时只对 assistant token 计算 loss，不监督 system/user token，也不要把不同微轨迹拼成伪造长对话。
@@ -102,7 +106,7 @@ report    180
 python3 agentic_training/scripts/validate_sft1.py
 ```
 
-当前 4,140 条样本全部通过 schema；54/3/3 个任务切分互斥；720 条轨迹均从 null summary/null obs 开始且不含源码字段；每个 edit 输入都包含目标文件源码且对应失败 obs；模型可见题目不含 evaluator 关键词；run/read 的 files 均为空；失败原因只保存在 results.stderr；滚动 state 使用 `[步骤 N]` 标记并压缩保存每步核心结果。
+当前 4,140 条样本全部通过 schema；54/3/3 个任务切分互斥；60 条完整轨迹均以 report 结束，720 条微轨迹均从 null summary/null obs 开始且不含源码字段；每个 edit 输入都包含目标文件源码且对应失败 obs；模型可见题目不含 evaluator 关键词；run/read 的 files 均为空；失败原因只保存在 results.stderr；滚动 state 使用 `[步骤 N]` 标记，只保存动作状态与 stdout/stderr 是否返回。
 
 ## 局限
 

@@ -17,4 +17,4 @@
 
 ## 当前状态
 
-当前已完成 v1.2 协议、五动作数据生成运行时和首批 SFT-1 数据：60 道任务、720 条真实微轨迹、4,140 条局部样本，其中训练/验证/测试为 3,726 / 207 / 207（90% / 5% / 5%）。模型可见纯题目位于 `data/sft1/problems.jsonl`，evaluator-only 索引位于 `data/sft1/evaluation/`，可训练版本见 `data/sft1/messages/`。
+当前已完成 v1.3 协议、五动作数据生成运行时和首批 SFT-1 数据：60 道任务、60 条完整任务轨迹、720 条真实微轨迹、4,140 条局部样本，其中训练/验证/测试为 3,726 / 207 / 207（90% / 5% / 5%）。模型可见纯题目位于 `data/sft1/problems.jsonl`，evaluator-only 索引位于 `data/sft1/evaluation/`，可训练版本见 `data/sft1/messages/`。

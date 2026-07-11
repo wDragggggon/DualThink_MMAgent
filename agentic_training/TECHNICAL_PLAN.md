@@ -1,6 +1,6 @@
 # 4B 数学建模 Agentic 训练技术方案
 
-版本：v1.2
+版本：v1.3
 
 ## 1. 目标与边界
 
@@ -82,7 +82,7 @@ summary 固定为四个字段：
 ```
 
 - `goal` 与 `hard_constraints` 由模型第一轮从 problem 中提炼，并随第一次 `memory_update` 建立；harness 检查遗漏和冲突，后续不允许随意覆盖。
-- `state` 是有界滚动摘要，保留近期已确认进展、当前关键问题和下一步方向；不是仅保存最后一句，也不复制完整事件历史。
+- `state` 是有界滚动摘要，保留近期已确认进展、当前关键问题、下一步方向、动作成败及 stdout/stderr 是否返回；不复制任何 stdout/stderr 内容，也不复制完整事件历史。
 - 模型在创建或修改文件时提供 `files.path/description`；harness 只在真实文件变化发生后登记路径，不保存额外 status。
 - 完整代码、数据、stdout、stderr 和事件历史保存在外部存储。
 

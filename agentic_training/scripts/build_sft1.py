@@ -71,17 +71,19 @@ def message_row(sample: Dict[str, Any], system_prompt: str) -> Dict[str, Any]:
 def dataset_readme(manifest: Dict[str, Any]) -> str:
     return f"""# SFT-1 Executed Short Trajectories
 
-本目录包含从 60 道公开任务中真实执行得到的短轨迹数据。
+本目录包含从 60 道公开任务中真实执行得到的完整轨迹和局部训练片段。
 
 - 任务数：{manifest['task_count']}
-- 原始微轨迹：{manifest['trajectory_count']}
+- 完整任务轨迹：{manifest['full_trajectory_count']}
+- 原始微轨迹：{manifest['micro_trajectory_count']}
 - SFT 样本：{manifest['sample_count']}
-- 单条轨迹最多步骤：{manifest['max_steps_per_trajectory']}
+- 单条微轨迹监督步骤最多：{manifest['max_supervised_steps_per_micro_trajectory']}
 - 训练/验证/测试：{manifest['split_sample_counts']['train']} / {manifest['split_sample_counts']['valid']} / {manifest['split_sample_counts']['test']}
 
 文件：
 
-- `trajectories.jsonl`：包含 setup、每步输入输出和真实环境结果的审计轨迹。
+- `trajectories.jsonl`：每题一条从空状态到自检与 report 的完整审计轨迹。
+- `micro_trajectories.jsonl`：用于局部动作监督的 720 条场景轨迹，不保证完成整题。
 - `samples.jsonl`：符合项目 schema 的规范 next-action 样本。
 - `splits/*.jsonl`：按 task_id 隔离的规范样本。
 - `messages/*.jsonl`：可直接用于 chat/messages SFT 的三角色格式。
@@ -196,36 +198,13 @@ def append_state(previous: str, segment: str, max_chars: int = 2800) -> str:
     return "\n".join(parts)[-max_chars:]
 
 
-def _last_nonempty_line(text: str) -> str:
-    return next(
-        (line.strip() for line in reversed(text.splitlines()) if line.strip()),
-        "未提供错误原文",
-    )
-
-
 def _observation_core(observation: Dict[str, Any]) -> str:
     results = observation["results"]
-    if not observation["ok"]:
-        return "失败；stderr: " + _last_nonempty_line(results.get("stderr", ""))
-    stdout = results.get("stdout", "").strip()
-    if not stdout:
-        return "成功"
-    try:
-        parsed = json.loads(stdout)
-    except json.JSONDecodeError:
-        line = _last_nonempty_line(stdout)
-        return "成功；stdout: " + (line[:220] + ("..." if len(line) > 220 else ""))
-    if isinstance(parsed, list):
-        parts = []
-        for item in parsed[:5]:
-            if isinstance(item, dict) and "file" in item:
-                detail = item["file"]
-                if "rows" in item:
-                    detail += f"({item['rows']}行)"
-                parts.append(detail)
-        return "成功；stdout: " + ("，".join(parts) if parts else f"JSON 列表 {len(parsed)} 项")
-    compact = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
-    return "成功；stdout: " + compact[:260] + ("..." if len(compact) > 260 else "")
+    status = "成功" if observation["ok"] else "失败"
+    channels = [name for name in ("stdout", "stderr") if results.get(name)]
+    if not channels:
+        return status
+    return f"{status}；{'、'.join(channels)} 已返回"
 
 
 def update_summary(
@@ -388,9 +367,11 @@ def run_trajectory(
             "category": category,
             "split": split,
             "scenario": scenario,
+            "trajectory_scope": "full_task" if scenario == "final_report" else "local_scenario",
             "setup_events": setup_events,
             "steps": steps,
-            "terminal_status": "completed",
+            "scenario_status": "completed",
+            "task_completed": scenario == "final_report",
         }
 
 
@@ -721,6 +702,7 @@ def main() -> int:
             print(f"[{index}/{len(records)}] {record['problem_id']} -> {len(task_rows)} trajectories", flush=True)
 
     trajectories.sort(key=lambda row: (row["task_id"], row["trajectory_id"]))
+    full_trajectories = [row for row in trajectories if row["task_completed"]]
     samples = trajectories_to_samples(trajectories, args.augmentations)
     samples.sort(key=lambda row: row["sample_id"])
 
@@ -739,7 +721,8 @@ def main() -> int:
     ]
     write_jsonl(args.output_root / "problems.jsonl", pure_problems)
     write_jsonl(args.output_root / "evaluation/benchmark_refs.jsonl", benchmark_refs)
-    write_jsonl(args.output_root / "trajectories.jsonl", trajectories)
+    write_jsonl(args.output_root / "trajectories.jsonl", full_trajectories)
+    write_jsonl(args.output_root / "micro_trajectories.jsonl", trajectories)
     write_jsonl(args.output_root / "samples.jsonl", samples)
 
     split_counts: Dict[str, int] = {}
@@ -782,11 +765,14 @@ def main() -> int:
 
     dataset_manifest = {
         "name": "agentic_sft1_executed_short_trajectories",
-        "version": "1.2",
+        "version": "1.3",
         "task_count": len(records),
-        "trajectory_count": len(trajectories),
+        "full_trajectory_count": len(full_trajectories),
+        "micro_trajectory_count": len(trajectories),
         "sample_count": len(samples),
-        "max_steps_per_trajectory": max(len(row["steps"]) for row in trajectories),
+        "max_supervised_steps_per_micro_trajectory": max(
+            len(row["steps"]) for row in trajectories
+        ),
         "augmentations_per_state": args.augmentations,
         "split_sample_counts": split_counts,
         "action_sample_counts": action_counts,

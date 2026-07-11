@@ -2,7 +2,7 @@
 
 本目录用于本地生成新版轨迹数据，除本说明外默认不提交大文件。
 
-当前已生成 `sft1/`：60 道任务、720 条真实微轨迹和 4,140 条局部 next-action 样本。每条收录微段最多两步，所有 teacher 动作均经过真实执行器。
+当前已生成 `sft1/`：60 道任务、60 条完整任务轨迹、720 条真实微轨迹和 4,140 条局部 next-action 样本。每条收录微段最多两步，所有 teacher 动作均经过真实执行器。
 
 `sft1/problems.jsonl` 是模型可见纯题目，`sft1/evaluation/benchmark_refs.jsonl` 是 evaluator-only 配置。两者不能在训练或推理时混合加载。
 

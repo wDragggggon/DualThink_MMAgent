@@ -38,8 +38,17 @@ def main() -> int:
     observation_schema = json.loads((SCHEMA_ROOT / "observation.schema.json").read_text(encoding="utf-8"))
     observation_validator = Draft202012Validator(observation_schema)
 
-    trajectories = read_jsonl(args.data_root / "trajectories.jsonl")
+    full_trajectories = read_jsonl(args.data_root / "trajectories.jsonl")
+    trajectories = read_jsonl(args.data_root / "micro_trajectories.jsonl")
     samples = read_jsonl(args.data_root / "samples.jsonl")
+    assert len(full_trajectories) == len({row["task_id"] for row in full_trajectories})
+    assert all(row["trajectory_scope"] == "full_task" for row in full_trajectories)
+    assert all(row["task_completed"] is True for row in full_trajectories)
+    assert all(row["scenario"] == "final_report" for row in full_trajectories)
+    assert all(
+        (row["setup_events"] + row["steps"])[-1]["output"]["action"]["type"] == "report"
+        for row in full_trajectories
+    )
     assert len({row["trajectory_id"] for row in trajectories}) == len(trajectories)
     assert len({row["sample_id"] for row in samples}) == len(samples)
     assert max(len(row["steps"]) for row in trajectories) <= 2
@@ -63,6 +72,10 @@ def main() -> int:
             current_summary = event["input"].get("current_summary")
             if current_summary is not None:
                 assert all(set(item) == {"path", "description"} for item in current_summary["files"])
+                state = current_summary["state"]
+                assert "stdout:" not in state
+                assert "stderr:" not in state
+                assert "Traceback" not in state
             if action["type"] in {"read", "run"}:
                 assert event["output"]["memory_update"]["files"] == []
             if action["type"] == "edit":
@@ -122,7 +135,8 @@ def main() -> int:
     assert all("benchmark" in row for row in benchmarks)
 
     result = {
-        "trajectory_count": len(trajectories),
+        "full_trajectory_count": len(full_trajectories),
+        "micro_trajectory_count": len(trajectories),
         "sample_count": len(samples),
         "max_steps": max(len(row["steps"]) for row in trajectories),
         "split_task_counts": {key: len(value) for key, value in sorted(split_tasks.items())},

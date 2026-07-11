@@ -6,7 +6,7 @@
 
 首轮输入为 `problem + current_summary=null + latest_obs=null`。模型在第一次 `memory_update` 中提炼 `goal` 和 `hard_constraints`；harness 执行动作后才建立 summary。
 
-`summary.state` 是带步骤号的有界滚动状态。每个步骤合并模型给出的增量 state 和本轮观测核心结果；完整 stdout、stderr 与事件历史留在 trace，不复制进长期摘要。
+`summary.state` 是带步骤号的有界滚动状态。每个步骤合并模型给出的增量 state、动作成败以及是否返回 stdout/stderr；不复制、截断或改写 stdout/stderr 内容。原始内容只留在 latest_obs 和 trace。
 
 `summary.files` 每项只有 `path/description`。模型在 `code/edit/report` 动作中提前声明本轮新建或修改的文件；若新脚本运行后会生成提交文件，也应在创建脚本时声明其路径和用途。harness 根据真实文件变化决定何时把这些文件登记到 summary，模型不能自行声明文件已经存在。
 

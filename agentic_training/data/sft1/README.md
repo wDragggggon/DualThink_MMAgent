@@ -1,16 +1,18 @@
 # SFT-1 Executed Short Trajectories
 
-本目录包含从 60 道公开任务中真实执行得到的短轨迹数据。
+本目录包含从 60 道公开任务中真实执行得到的完整轨迹和局部训练片段。
 
 - 任务数：60
+- 完整任务轨迹：60
 - 原始微轨迹：720
 - SFT 样本：4140
-- 单条轨迹最多步骤：2
+- 单条微轨迹监督步骤最多：2
 - 训练/验证/测试：3726 / 207 / 207
 
 文件：
 
-- `trajectories.jsonl`：包含 setup、每步输入输出和真实环境结果的审计轨迹。
+- `trajectories.jsonl`：每题一条从空状态到自检与 report 的完整审计轨迹。
+- `micro_trajectories.jsonl`：用于局部动作监督的 720 条场景轨迹，不保证完成整题。
 - `samples.jsonl`：符合项目 schema 的规范 next-action 样本。
 - `splits/*.jsonl`：按 task_id 隔离的规范样本。
 - `messages/*.jsonl`：可直接用于 chat/messages SFT 的三角色格式。
