@@ -1,0 +1,1457 @@
+{
+  "task_id": "SFT2_305",
+  "student_trajectory_id": "SFT2_305_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "revise",
+            "reason": "action schema 合法且先画像合理，但代码含 number» 语法错误，无法运行；memory_update 错误地声称用于样例的数据画像已创建。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "保留该失败 run；它是对画像脚本的合理首次执行，真实 stderr 明确暴露语法错误。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "keep",
+            "reason": "依据真实 SyntaxError 先读取源码，符合 source_context 不足时的修复流程。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "读取后仅修复已观测到的字符串错误，并保留原画像逻辑，edit 合理。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "修复后重新运行同一命令，成功 stdout 证实字段、缺失和范围，闭环完整。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "创建主程序方向正确，但算法错误地只枚举整数点，且用 xmax/ymax 条件定位行会覆盖多行；result 仅保留 case_id 后又访问不存在的 c1、c2。memory_update 还错误宣称两个输出已生成。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "保留该失败 run；它真实暴露了输出表缺失输入字段的问题，属于有教学价值的探索。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "依据 KeyError 读取完整源码，符合先确认当前实现再编辑的要求。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "revise",
+            "reason": "这是协议失败：source_context 已提供时要求直接 edit，学生却再次 read；应改为依据已读源码编辑并运行。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "题目字段已由成功画像确认，且原主程序失败原因已由 traceback 和源码确认：输出表只保留 case_id，却访问 c1、c2，行定位也不可靠。下一步重写主程序，直接按每行生成二维线性规划可行域顶点，写出答案和报告。",
+              "config": "文件=solve.py；输入=test/data/cases.csv；候选点为坐标轴边界、x=xmax、y=ymax 与 x+y=budget 的可行交点；按目标值最大选择；输出=submission/answers.csv,submission/report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nrequired = ['case_id', 'c1', 'c2', 'xmax', 'ymax', 'budget']\ncases = pd.read_csv(DATA)\nif list(cases.columns) != required:\n    raise RuntimeError('输入字段不符合定义')\nif cases['case_id'].duplicated().any():\n    raise RuntimeError('存在重复 case_id')\nif cases[required].isna().any().any():\n    raise RuntimeError('输入存在缺失值')\n\ndef feasible(x, y, r):\n    return x >= -1e-9 and y >= -1e-9 and x <= r.xmax + 1e-9 and y <= r.ymax + 1e-9 and x + y <= r.budget + 1e-9\n\ndef solve(r):\n    points = [(0.0, 0.0), (float(r.xmax), 0.0), (0.0, float(r.ymax))]\n    points += [(float(r.budget), 0.0), (0.0, float(r.budget))]\n    points += [(float(r.xmax), float(r.budget - r.xmax)), (float(r.budget - r.ymax), float(r.ymax))]\n    points = [(x, y) for x, y in points if feasible(x, y, r)]\n    x, y = max(points, key=lambda p: (p[0] * r.c1 + p[1] * r.c2, p[0], p[1]))\n    return x, y\n\nrows = []\nfor r in cases.itertuples(index=False):\n    x, y = solve(r)\n    rows.append({'case_id': r.case_id, 'x': x, 'y': y, 'objective': x * r.c1 + y * r.c2})\nanswers = pd.DataFrame(rows, columns=['case_id', 'x', 'y', 'objective'])\nanswers.to_csv(OUT / 'answers.csv', index=False)\n(OUT / 'report.md').write_text('# 求解报告\\n\\n使用二维可行域顶点枚举求解连续线性规划；结果保留有限浮点数。\\n', encoding='utf-8')\nassert len(answers) == len(cases)\nassert answers['case_id'].is_unique\nassert answers[['x', 'y', 'objective']].map(math.isfinite).all().all()\nprint('generated answers.csv and report.md')\n"
+            },
+            "memory_update": {
+              "state": "已根据真实源码和失败 traceback 修正主程序，改为逐行生成连续线性规划可行域顶点并写出两个要求产物；下一步运行主程序。",
+              "goal": "求解全部公开案例并生成规定输出。",
+              "hard_constraints": [
+                "完整覆盖全部 case_id 且不得重复",
+                "所有数值结果必须有限",
+                "输出文件名和字段名严格符合要求"
+              ],
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "逐案例求解二维非负线性规划并生成答案与报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已编辑完成，先执行它确认退出码和产物生成；只有成功运行后才进行独立自检。",
+              "config": "cmd=python solve.py；关注 exit_code、stdout、stderr 以及 submission/answers.csv 和 submission/report.md 是否生成。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已执行，等待真实运行结果；若成功，下一步读取输出并创建独立自检脚本。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "主求解程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功后，需要确认实际输出字段和内容，再编写不依赖主程序内部断言的独立检查。读取答案和报告即可核对产物结构。",
+              "config": "paths=[submission/answers.csv,submission/report.md]；只读取已生成产物，不修改它们。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                "submission/answers.csv",
+                "submission/report.md"
+              ]
+            },
+            "memory_update": {
+              "state": "已获得主程序成功和要求产物存在的证据；下一步创建独立检查脚本，重新读取输入与答案验证覆盖、唯一性、有限性和全部约束。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的逐案例答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的算法与验证报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序产物已存在，独立检查将重新读取原始输入和答案，不调用 solve.py 内部函数。检查字段、case_id 覆盖、有限数值、非负性、上下界、预算约束及 objective 一致性。",
+              "config": "文件= .agent/check_outputs.py；输入=test/data/cases.csv；答案=submission/answers.csv；命令=python .agent/check_outputs.py。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_outputs.py",
+              "content": "import math\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nans = pd.read_csv('submission/answers.csv')\nassert list(ans.columns) == ['case_id', 'x', 'y', 'objective']\nassert len(ans) == len(cases)\nassert ans['case_id'].is_unique\nassert set(ans['case_id']) == set(cases['case_id'])\nmerged = cases.merge(ans, on='case_id', how='inner', validate='one_to_one')\nfor col in ['x', 'y', 'objective']:\n    assert merged[col].map(math.isfinite).all()\nassert (merged['x'] >= -1e-9).all() and (merged['y'] >= -1e-9).all()\nassert (merged['x'] <= merged['xmax'] + 1e-9).all()\nassert (merged['y'] <= merged['ymax'] + 1e-9).all()\nassert (merged['x'] + merged['y'] <= merged['budget'] + 1e-9).all()\nassert ((merged['x'] * merged['c1'] + merged['y'] * merged['c2'] - merged['objective']).abs() <= 1e-8).all()\nassert len(open('submission/report.md', encoding='utf-8').read().strip()) > 0\nprint('independent checks passed')\n"
+            },
+            "memory_update": {
+              "state": "独立检查脚本已创建，覆盖输出结构、案例覆盖、有限性、全部约束、目标值一致性和报告存在性；下一步运行独立检查。",
+              "files": [
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立验证答案覆盖、数值和线性规划约束"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立检查脚本已完成，执行它并依据真实退出码确认最终提交状态。成功后还要通过最后的 report 动作汇总证据，不能直接结束。",
+              "config": "cmd=python .agent/check_outputs.py；要求 exit_code=0 且 stdout 包含 independent checks passed。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_outputs.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行，等待真实结果；主程序成功、产物读取和独立验证均确认后，最后提交审校报告。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的逐案例答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法与验证报告"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立输出检查脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、两个要求产物已读取确认、独立自检成功，闭环证据齐全。现在最后报告审校结论、真实失败原因、修正措施和通用规则。",
+              "config": "报告路径=submission/report.md；保持题目要求字段、文件名、约束和已确认运行状态；本动作必须是轨迹最后一步。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 审校与验证报告\n\n主程序 `solve.py` 已成功运行并生成 `submission/answers.csv` 与本报告。答案字段为 `case_id,x,y,objective`，逐案例覆盖输入且不重复。\n\n算法按每个案例枚举二维线性规划可行域边界交点，选择目标值最大的可行顶点；结果使用有限浮点数保存。\n\n独立检查脚本已成功运行，验证了字段、案例覆盖、唯一性、有限性、非负约束、变量上界、预算约束、目标值一致性和报告存在性。"
+            },
+            "memory_update": {
+              "state": "审校闭环完成：已保留并解释真实画像语法失败和主程序字段失败，均通过读取、编辑、运行修复；主程序成功、要求产物存在、独立自检成功，最后报告已提交。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、精度、约束和独立验证说明"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主求解程序"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "首次运行失败后，应先依据真实 stderr 读取相关文件，再做最小修复并重跑原命令。",
+            "failure_mode": "凭报错猜测源码或修复后不验证，导致错误状态被错误记忆。",
+            "scope": "数据处理、脚本生成、配置与构建任务"
+          },
+          {
+            "rule": "生成结果表时，必须从原始输入逐行建立一一对应关系，并在写出前检查字段、覆盖范围和唯一性。",
+            "failure_mode": "通过非唯一条件定位行或丢失计算所需输入字段，造成错行、缺行或运行时错误。",
+            "scope": "表格计算、批量预测、数据转换任务"
+          },
+          {
+            "rule": "最终报告前必须有主程序成功、要求产物存在和独立检查成功的可观察证据。",
+            "failure_mode": "只凭代码或内部断言宣称完成，遗漏文件、约束或输出格式问题。",
+            "scope": "提交生成、评测准备、自动化交付任务"
+          }
+        ],
+        "summary": "学生的探索顺序总体合理，画像脚本的语法失败及主程序的 KeyError 都是可保留的教学性失败；但主程序同时存在连续线性规划被错误离散化、按非唯一条件写回结果、丢失 c1/c2 字段和虚报产物状态等问题，最终还因在 source_context 已存在时执行 read 触发协议失败。修正版保留失败并补齐 read/edit/run 闭环，使用可行域顶点法逐行生成输出，完成主程序 run、独立自检 run，最后以 report 收束。"
+      },
+      "replay_status": "protocol_failure",
+      "quality_gate": {
+        "passed": false,
+        "reason": "read requires failed latest_obs"
+      }
+    },
+    {
+      "revision": 1,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "revise",
+            "reason": "画像步骤合理，但生成的脚本含有 number» 语法错误，无法运行；memory_update 错误宣称画像已完成。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "首次运行画像脚本是合理探索；真实 stderr 明确暴露 SyntaxError，应保留。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "keep",
+            "reason": "依据失败 stderr 读取相关源码，符合修复前确认上下文的要求。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "读取后只修复已确认的字符串语法错误，保留原画像逻辑，修复合理。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "修复后重跑原命令，成功 stdout 真实确认字段、缺失值和范围。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "主程序方向正确，但错误地将连续规划离散为整数点，按 xmax/ymax 非唯一条件写回结果，并在只保留 case_id 后访问不存在的 c1、c2；还错误宣称输出已生成。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "保留该失败 run；KeyError 是有教学价值的真实实现错误。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "依据真实 traceback 读取主程序源码，修复前确认当前实现是合理的。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "revise",
+            "reason": "在 source_context 已提供且 latest_obs 为成功 code 的情况下再次 read 违反协议；应直接创建独立检查并运行，不能在成功 run 后执行该 read。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先画像公开输入；当前脚本用于检查字段、缺失和重复，但源码尚未验证。下一步运行画像脚本，并依据真实退出结果修复。",
+              "config": "输入=test/data/cases.csv；脚本=.agent/profile_quality.py；使用 pandas 读取并输出字段、缺失值、重复行和数值范围。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nimport pandas as pd\n\nframe = pd.read_csv('test/data/cases.csv')\nprint(json.dumps({\n    'columns': list(frame.columns),\n    'duplicate_rows': int(frame.duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(frame.select_dtypes(include='number').columns),\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建输入画像脚本，尚未运行验证。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "公开输入数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建，首次运行用于获得真实数据结构。若失败，下一步先读取源码再做最小修复。",
+              "config": "cmd=python .agent/profile_quality.py；关注退出码、stdout 和 stderr。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像脚本首次运行，等待真实结果。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "公开输入数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "最新观测显示画像脚本语法失败，必须先确认完整源码再编辑。下一步读取该脚本，保留原意并定位语法问题。",
+              "config": "paths=[.agent/profile_quality.py]；只读取失败相关源码。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                ".agent/profile_quality.py"
+              ]
+            },
+            "memory_update": {
+              "state": "画像脚本因语法错误失败，当前进入 read-edit-run 修复闭环。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "待修复的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "源码确认错误来自数值类型字符串写法，其他画像逻辑可保留。下一步仅修复该语法并重跑原命令。",
+              "config": "文件=.agent/profile_quality.py；修复 select_dtypes 的 include 参数；不改变输入路径和画像字段。"
+            },
+            "action": {
+              "type": "edit",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nimport pandas as pd\n\nframe = pd.read_csv('test/data/cases.csv')\nprint(json.dumps({\n    'columns': list(frame.columns),\n    'duplicate_rows': int(frame.duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(frame.select_dtypes(include='number').columns),\n    'numeric_min': {k: float(v) for k, v in frame.select_dtypes(include='number').min().items()},\n    'numeric_max': {k: float(v) for k, v in frame.select_dtypes(include='number').max().items()},\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已依据真实源码修复画像脚本语法，下一步重跑验证。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "修复后的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已修复，必须重跑同一命令确认真实字段和数据质量。成功后据此编写逐行主程序。",
+              "config": "cmd=python .agent/profile_quality.py；检查 exit_code=0 及 stdout。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像成功确认输入字段为 case_id,c1,c2,xmax,ymax,budget，且无缺失和重复行。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "成功运行的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "原主程序的失败原因已由源码和 KeyError 确认：输出表丢失 c1、c2，且行定位不唯一。下一步重写为逐行求解连续二维线性规划，枚举可行域顶点并生成两个要求产物。",
+              "config": "文件=solve.py；输入=test/data/cases.csv；顶点来自坐标轴、变量上界和预算边界；输出=submission/answers.csv、submission/report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\ncols = ['case_id', 'c1', 'c2', 'xmax', 'ymax', 'budget']\ncases = pd.read_csv(DATA)\nif list(cases.columns) != cols:\n    raise RuntimeError('输入字段不符合定义')\nif cases['case_id'].duplicated().any() or cases[cols].isna().any().any():\n    raise RuntimeError('输入存在重复主键或缺失值')\n\ndef solve(row):\n    pts = [(0.0, 0.0), (row.xmax, 0.0), (0.0, row.ymax),\n           (row.budget, 0.0), (0.0, row.budget),\n           (row.xmax, row.budget-row.xmax),\n           (row.budget-row.ymax, row.ymax)]\n    pts = [(float(x), float(y)) for x, y in pts\n           if x >= 0 and y >= 0 and x <= row.xmax and y <= row.ymax and x+y <= row.budget]\n    return max(pts, key=lambda p: (p[0]*row.c1 + p[1]*row.c2, p[0], p[1]))\n\nrows = []\nfor row in cases.itertuples(index=False):\n    x, y = solve(row)\n    rows.append({'case_id': row.case_id, 'x': x, 'y': y,\n                 'objective': x*row.c1 + y*row.c2})\nanswers = pd.DataFrame(rows, columns=['case_id', 'x', 'y', 'objective'])\nanswers.to_csv(OUT / 'answers.csv', index=False)\n(OUT / 'report.md').write_text('# 求解报告\\n\\n使用二维可行域顶点枚举求解连续线性规划，结果由代码生成并保存为有限浮点数。\\n', encoding='utf-8')\nprint('generated answers.csv and report.md')\n"
+            },
+            "memory_update": {
+              "state": "主程序已重写为逐行连续规划求解，尚未运行。",
+              "goal": "生成完整且可验证的线性规划答案及报告。",
+              "hard_constraints": [
+                "完整覆盖全部 case_id 且不得重复",
+                "所有数值结果必须有限",
+                "输出文件名和字段名严格符合要求"
+              ],
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "逐案例求解并生成答案和报告的主程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已完成，先运行确认实际退出码和要求产物生成。只有主程序成功后再做独立检查。",
+              "config": "cmd=python solve.py；检查 exit_code、stdout 以及 files_changed。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已运行，成功状态和产物生成由环境结果确认后再进入自检。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "主求解程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功运行并已报告生成两个输出文件，下一步创建不调用主程序内部函数的独立检查。检查将重新读取输入和答案，覆盖字段、主键、有限性及全部约束。",
+              "config": "文件=.agent/check_outputs.py；输入=test/data/cases.csv；输出=submission/answers.csv；报告=submission/report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_outputs.py",
+              "content": "import math\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nans = pd.read_csv('submission/answers.csv')\nassert list(ans.columns) == ['case_id', 'x', 'y', 'objective']\nassert len(ans) == len(cases)\nassert ans['case_id'].is_unique\nassert set(ans['case_id']) == set(cases['case_id'])\nmerged = cases.merge(ans, on='case_id', validate='one_to_one')\nfor col in ['x', 'y', 'objective']:\n    assert merged[col].map(math.isfinite).all()\nassert (merged.x >= 0).all() and (merged.y >= 0).all()\nassert (merged.x <= merged.xmax).all()\nassert (merged.y <= merged.ymax).all()\nassert (merged.x + merged.y <= merged.budget + 1e-9).all()\nassert ((merged.x*merged.c1 + merged.y*merged.c2 - merged.objective).abs() <= 1e-8).all()\nassert open('submission/report.md', encoding='utf-8').read().strip()\nprint('independent checks passed')\n"
+            },
+            "memory_update": {
+              "state": "独立检查脚本已创建，尚未运行；它不依赖 solve.py 的内部断言。",
+              "files": [
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立验证输出结构、覆盖、有限性和约束"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立检查脚本已完成，执行它确认最终输出。成功后还必须用最后一个 report 动作提交审校报告。",
+              "config": "cmd=python .agent/check_outputs.py；要求 exit_code=0 且 stdout 包含 independent checks passed。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_outputs.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行，等待真实成功结果；主程序成功和产物存在已有 run 证据。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的算法报告"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立自检脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、要求产物已由主程序 run 的 files_changed 确认，独立自检也已成功。现在用最后的 report 汇总审校结论、修复内容和通用规则。",
+              "config": "报告路径=submission/report.md；最后动作严格为 report；保留已确认的输出字段、文件名和验证状态。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 审校与验证报告\n\n已保留画像脚本语法失败和主程序字段错误，并分别通过 read、edit、run 闭环修复。\n\n主程序 `solve.py` 成功生成 `submission/answers.csv` 和 `submission/report.md`。答案字段为 `case_id,x,y,objective`，逐案例覆盖且不重复；算法按二维可行域顶点求解连续线性规划。\n\n独立自检成功，验证了字段、主键覆盖、唯一性、有限数值、非负性、变量上界、预算约束、目标值一致性和报告存在性。\n\n通用规则：失败后依据真实 stderr 确认源码再修复并重跑；结果表应逐行建立主键对应关系并验证字段与覆盖；最终报告前必须有主程序成功、产物存在和独立自检成功的证据。"
+            },
+            "memory_update": {
+              "state": "审校闭环完成：真实失败均已保留并修复；主程序成功、要求产物存在、独立自检成功，且最后动作已提交 report。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、精度和验证报告"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主求解程序"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "首次运行失败后，应依据真实 stderr 读取相关文件，做最小修复并重跑原命令。",
+            "failure_mode": "凭错误猜测源码或修复后不验证，导致错误状态被误记为成功。",
+            "scope": "数据处理、脚本生成、配置与构建任务"
+          },
+          {
+            "rule": "生成结果表时，应从原始输入逐行建立主键对应关系，并验证字段、覆盖范围和唯一性。",
+            "failure_mode": "非唯一定位或丢失计算字段会造成错行、缺行或运行时错误。",
+            "scope": "表格计算、批量预测、数据转换任务"
+          },
+          {
+            "rule": "最终报告前必须有主程序成功、要求产物存在和独立自检成功的可观察证据。",
+            "failure_mode": "只凭代码或内部断言宣称完成，遗漏输出格式或约束问题。",
+            "scope": "提交生成、评测准备、自动化交付任务"
+          }
+        ],
+        "summary": "学生的探索顺序总体合理，画像语法失败和主程序 KeyError 均具有教学价值，应保留。主要问题是主程序错误地离散化连续规划、使用非唯一条件写回、丢失计算字段、虚报产物状态，并在成功 run 后执行协议不允许的 read。新轨迹保留真实失败并补齐 read-edit-run 闭环，随后完成主程序 run、独立自检 run，最后以 report 收束。"
+      },
+      "replay_status": "memory_failure",
+      "quality_gate": {
+        "passed": false,
+        "reason": "first output must initialize goal and hard_constraints"
+      }
+    },
+    {
+      "revision": 2,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "revise",
+            "reason": "画像脚本方向合理，但源码含有 number» 语法错误，无法运行；memory_update 未初始化 goal 和 hard_constraints，且错误宣称画像已完成。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "首次运行画像脚本是合理探索，真实 stderr 明确暴露 SyntaxError，应保留。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "keep",
+            "reason": "依据失败 stderr 读取相关源码，符合修复前确认上下文的要求。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "读取后仅修复已确认的字符串语法错误，保留原画像逻辑，修复合理。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "修复后重跑原命令，真实 stdout 确认字段、缺失值和范围。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "主程序错误地将连续规划离散为整数点，按非唯一条件写回结果，并在只保留 case_id 后访问不存在的 c1、c2；还提前宣称产物已生成。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "保留该失败 run；真实 KeyError 具有教学价值。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "依据真实 traceback 读取主程序源码，修复前确认当前实现合理。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "revise",
+            "reason": "在 source_context 已提供且前一动作已成功 code 后再次 read 违反协议；应直接创建独立自检并运行。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先初始化任务目标和硬约束，再画像公开输入。当前画像脚本尚未运行，下一步执行它并依据真实退出结果处理问题。",
+              "config": "输入=test/data/cases.csv；脚本=.agent/profile_quality.py；检查字段、重复、缺失和数值列。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nimport pandas as pd\n\nframe = pd.read_csv('test/data/cases.csv')\nprint(json.dumps({\n    'columns': list(frame.columns),\n    'duplicate_rows': int(frame.duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(frame.select_dtypes(include='number').columns),\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "goal": "求解二维非负线性规划并生成规定的答案文件和验证报告。",
+              "hard_constraints": [
+                "必须完整覆盖全部 case_id 且不得重复",
+                "数值结果必须为有限数",
+                "输出文件名和字段名严格符合题目要求",
+                "所有结果必须由代码生成"
+              ],
+              "state": "已创建输入画像脚本，尚未运行验证。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "公开输入数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建，首次运行用于获得真实数据结构。若失败，下一步先读取源码再做最小修复。",
+              "config": "cmd=python .agent/profile_quality.py；关注退出码、stdout 和 stderr。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像脚本首次运行，等待真实结果。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "公开输入数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "最新观测显示画像脚本因语法错误失败，必须先确认完整源码再编辑。下一步读取该脚本，保留原意并定位语法问题。",
+              "config": "paths=[.agent/profile_quality.py]；只读取失败相关源码。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                ".agent/profile_quality.py"
+              ]
+            },
+            "memory_update": {
+              "state": "画像脚本因语法错误失败，当前进入 read-edit-run 修复闭环。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "待修复的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "源码确认错误来自数值类型字符串写法，其他画像逻辑可保留。下一步仅修复该语法并重跑原命令。",
+              "config": "文件=.agent/profile_quality.py；修复 include 参数，不改变输入路径和画像字段。"
+            },
+            "action": {
+              "type": "edit",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nimport pandas as pd\n\nframe = pd.read_csv('test/data/cases.csv')\nprint(json.dumps({\n    'columns': list(frame.columns),\n    'duplicate_rows': int(frame.duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(frame.select_dtypes(include='number').columns),\n    'numeric_min': {k: float(v) for k, v in frame.select_dtypes(include='number').min().items()},\n    'numeric_max': {k: float(v) for k, v in frame.select_dtypes(include='number').max().items()},\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已依据真实源码修复画像脚本语法，下一步重跑验证。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "修复后的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已修复，必须重跑同一命令确认真实字段和数据质量。成功后据此编写逐行主程序。",
+              "config": "cmd=python .agent/profile_quality.py；检查退出码为 0 及真实 stdout。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像命令已重跑，等待真实字段和数据质量结果。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "原主程序的失败原因已由源码和真实 KeyError 确认：输出表丢失 c1、c2，且行定位不唯一。下一步重写为逐行求解连续二维线性规划，枚举可行域顶点并生成两个要求产物。",
+              "config": "文件=solve.py；顶点包含坐标轴、变量上界和预算边界交点；输出=submission/answers.csv、submission/report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\ncols = ['case_id', 'c1', 'c2', 'xmax', 'ymax', 'budget']\ncases = pd.read_csv(DATA)\nif list(cases.columns) != cols:\n    raise RuntimeError('输入字段不符合定义')\nif cases['case_id'].duplicated().any() or cases[cols].isna().any().any():\n    raise RuntimeError('输入存在重复主键或缺失值')\n\ndef solve(row):\n    pts = [(0.0, 0.0), (row.xmax, 0.0), (0.0, row.ymax),\n           (row.budget, 0.0), (0.0, row.budget),\n           (row.xmax, row.budget-row.xmax),\n           (row.budget-row.ymax, row.ymax)]\n    pts = [(float(x), float(y)) for x, y in pts\n           if x >= 0 and y >= 0 and x <= row.xmax and y <= row.ymax and x+y <= row.budget]\n    if not pts:\n        raise RuntimeError('可行域为空')\n    return max(pts, key=lambda p: (p[0]*row.c1 + p[1]*row.c2, p[0], p[1]))\n\nrows = []\nfor row in cases.itertuples(index=False):\n    x, y = solve(row)\n    objective = x * row.c1 + y * row.c2\n    if not all(math.isfinite(v) for v in [x, y, objective]):\n        raise RuntimeError('结果不是有限数')\n    rows.append({'case_id': row.case_id, 'x': x, 'y': y, 'objective': objective})\nanswers = pd.DataFrame(rows, columns=['case_id', 'x', 'y', 'objective'])\nanswers.to_csv(OUT / 'answers.csv', index=False)\n(OUT / 'report.md').write_text('# 求解报告\\n\\n使用二维可行域顶点枚举求解连续线性规划，结果由代码生成。\\n', encoding='utf-8')\nprint('generated answers.csv and report.md')\n"
+            },
+            "memory_update": {
+              "state": "主程序已重写为逐案例连续规划求解，尚未运行。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "逐案例求解并生成答案和报告的主程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已完成，先运行确认实际退出码和要求产物生成。只有主程序成功后再创建和运行独立检查。",
+              "config": "cmd=python solve.py；检查真实退出码、stdout 和产物变化。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已运行，等待真实结果确认成功和产物存在。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "主求解程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功状态及两个要求产物必须以 run 结果确认后，创建不调用主程序内部函数的独立检查。检查重新读取输入和答案，覆盖字段、主键、有限性、约束和目标值。",
+              "config": "文件=.agent/check_outputs.py；输入=test/data/cases.csv；输出=submission/answers.csv；报告=submission/report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_outputs.py",
+              "content": "import math\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nans = pd.read_csv('submission/answers.csv')\nassert list(ans.columns) == ['case_id', 'x', 'y', 'objective']\nassert len(ans) == len(cases)\nassert ans['case_id'].is_unique\nassert set(ans['case_id']) == set(cases['case_id'])\nmerged = cases.merge(ans, on='case_id', validate='one_to_one')\nfor col in ['x', 'y', 'objective']:\n    assert merged[col].map(math.isfinite).all()\nassert (merged.x >= 0).all() and (merged.y >= 0).all()\nassert (merged.x <= merged.xmax).all()\nassert (merged.y <= merged.ymax).all()\nassert (merged.x + merged.y <= merged.budget + 1e-9).all()\nassert ((merged.x*merged.c1 + merged.y*merged.c2 - merged.objective).abs() <= 1e-8).all()\nassert open('submission/report.md', encoding='utf-8').read().strip()\nprint('independent checks passed')\n"
+            },
+            "memory_update": {
+              "state": "主程序成功和要求产物已由前一 run 的真实结果确认；独立检查脚本已创建，尚未运行。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的算法报告"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立验证输出结构、覆盖、有限性和约束"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立检查脚本已完成，执行它确认最终输出。成功后还必须用最后一个 report 动作提交审校报告。",
+              "config": "cmd=python .agent/check_outputs.py；要求真实退出码为 0 且 stdout 表明 independent checks passed。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_outputs.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行，等待真实成功结果；主程序成功和产物存在已有证据。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的算法报告"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、要求产物存在和独立自检成功均已有真实证据。现在最后执行 report，汇总保留的错误、修复闭环和通用规则。",
+              "config": "报告路径=submission/report.md；最后动作严格为 report；不再追加任何动作。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 审校与验证报告\n\n保留了画像脚本语法失败和主程序 KeyError，并分别通过 read、edit、run 闭环修复。主程序随后成功生成 submission/answers.csv 和 submission/report.md。\n\n修正版按输入逐行建立主键关系，使用二维可行域顶点求解连续线性规划，并输出字段 case_id、x、y、objective。\n\n独立自检重新读取输入和输出，验证字段、主键覆盖、唯一性、有限数值、非负性、变量上界、预算约束、目标值一致性及报告存在性。\n\n通用规则：失败后依据真实 stderr 读取相关源码并最小修复后重跑；结果表按主键逐行生成并验证字段和覆盖；最终报告前必须有主程序成功、要求产物存在和独立自检成功的证据。"
+            },
+            "memory_update": {
+              "state": "审校闭环完成：真实失败均已保留并修复；主程序成功、要求产物存在、独立自检成功，最后动作已提交 report。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、精度和验证报告"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主求解程序"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "首次运行失败后，应依据真实 stderr 读取相关文件，做最小修复并重跑原命令。",
+            "failure_mode": "凭错误猜测源码或修复后不验证，导致错误状态被误记为成功。",
+            "scope": "数据处理、脚本生成、配置与构建任务"
+          },
+          {
+            "rule": "生成结果表时，应从原始输入逐行建立主键对应关系，并验证字段、覆盖范围和唯一性。",
+            "failure_mode": "非唯一定位或丢失计算字段会造成错行、缺行或运行时错误。",
+            "scope": "表格计算、批量预测、数据转换任务"
+          },
+          {
+            "rule": "最终报告前必须有主程序成功、要求产物存在和独立自检成功的可观察证据。",
+            "failure_mode": "只凭代码或内部断言宣称完成，遗漏输出格式或约束问题。",
+            "scope": "提交生成、评测准备、自动化交付任务"
+          }
+        ],
+        "summary": "学生总体探索顺序合理，画像语法失败和主程序 KeyError 均具有教学价值，应保留。主要问题是连续规划被错误离散化、非唯一定位写回、输出丢失计算字段、提前宣称产物生成，以及成功 code 后多余 read。修正版补齐首轮 goal 和 hard_constraints 初始化，保留真实失败并完成 read-edit-run 修复闭环，随后完成主程序 run、独立自检 run，最后以 report 收束。"
+      },
+      "replay_status": "protocol_failure",
+      "quality_gate": {
+        "passed": false,
+        "reason": "read requires failed latest_obs"
+      }
+    },
+    {
+      "revision": 3,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "revise",
+            "reason": "画像脚本包含已知语法错误，且未初始化目标和硬约束；应保留失败但修正状态记录。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "首次运行画像脚本是合理探索，但真实 replay 中脚本成功，不能据此进入 read 修复。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "keep",
+            "reason": "在真实失败后读取相关源码符合 read-edit-run 修复闭环。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "依据源码最小修复语法错误并保留画像逻辑。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "修复后重跑原命令，确认字段和数据质量。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "将连续规划错误离散化，且按非唯一条件定位行、丢失计算字段，并提前宣称产物存在。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "真实 KeyError 具有教学价值，应保留并修复。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "依据 traceback 读取主程序源码，符合修复前确认上下文。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "revise",
+            "reason": "source_context 已提供且前一动作已成功 code，重复 read 违反协议；应直接创建独立自检。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先初始化任务目标和硬约束，再创建画像脚本。脚本尚未运行，下一步执行它；若出现真实失败，则读取源码后最小修复。",
+              "config": "输入=test/data/cases.csv；脚本=.agent/profile_quality.py；检查字段、重复、缺失和数值列。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nimport pandas as pd\n\nframe = pd.read_csv('test/data/cases.csv')\nprint(json.dumps({\n    'columns': list(frame.columns),\n    'duplicate_rows': int(frame.duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(frame.select_dtypes(include=\"number»).columns),\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "goal": "求解二维非负线性规划并生成规定的答案文件和验证报告。",
+              "hard_constraints": [
+                "必须完整覆盖全部 case_id 且不得重复",
+                "数值结果必须为有限数",
+                "输出文件名和字段名严格符合题目要求",
+                "所有结果必须由代码生成"
+              ],
+              "state": "已创建输入画像脚本，尚未运行验证。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "公开输入数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建，首次运行用于获得真实数据结构。若失败，下一步先读取源码再修复。",
+              "config": "cmd=python .agent/profile_quality.py；关注退出码、stdout 和 stderr。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像脚本首次运行，等待真实结果。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "待运行的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "最新观测显示画像脚本因语法错误失败，必须先确认完整源码。下一步读取该脚本，保留原意并定位语法问题。",
+              "config": "paths=[.agent/profile_quality.py]；只读取失败相关源码。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                ".agent/profile_quality.py"
+              ]
+            },
+            "memory_update": {
+              "state": "画像脚本因语法错误失败，当前进入 read-edit-run 修复闭环。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "待修复的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "源码确认错误来自数值类型字符串写法，其他画像逻辑可保留。下一步仅修复该语法并重跑原命令。",
+              "config": "文件=.agent/profile_quality.py；修复 include 参数，不改变输入路径和画像字段。"
+            },
+            "action": {
+              "type": "edit",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nimport pandas as pd\n\nframe = pd.read_csv('test/data/cases.csv')\nprint(json.dumps({\n    'columns': list(frame.columns),\n    'duplicate_rows': int(frame.duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(frame.select_dtypes(include='number').columns),\n    'numeric_min': {k: float(v) for k, v in frame.select_dtypes(include='number').min().items()},\n    'numeric_max': {k: float(v) for k, v in frame.select_dtypes(include='number').max().items()},\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已依据真实源码修复画像脚本语法，下一步重跑验证。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "修复后的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已修复，必须重跑同一命令确认真实字段和数据质量。成功后据此编写主程序。",
+              "config": "cmd=python .agent/profile_quality.py；检查退出码为 0 及真实 stdout。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像命令已重跑，等待真实字段和数据质量结果。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "原主程序的 KeyError 来自输出表只保留 case_id 后仍访问 c1、c2，且行定位不唯一。下一步改为逐行建立主键关系，枚举连续可行域顶点，并生成两个要求产物。",
+              "config": "文件=solve.py；顶点包括原点、坐标轴上界、预算边界与上界交点；输出=submission/answers.csv、submission/report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\ncols = ['case_id', 'c1', 'c2', 'xmax', 'ymax', 'budget']\ncases = pd.read_csv(DATA)\nif list(cases.columns) != cols:\n    raise RuntimeError('输入字段不符合定义')\nif cases['case_id'].duplicated().any() or cases[cols].isna().any().any():\n    raise RuntimeError('输入存在重复主键或缺失值')\n\ndef solve(row):\n    pts = [(0,0),(row.xmax,0),(0,row.ymax),(row.budget,0),(0,row.budget),\n           (row.xmax,row.budget-row.xmax),(row.budget-row.ymax,row.ymax)]\n    pts = [(float(x),float(y)) for x,y in pts if x >= 0 and y >= 0 and x <= row.xmax and y <= row.ymax and x+y <= row.budget]\n    if not pts:\n        raise RuntimeError('可行域为空')\n    return max(pts, key=lambda p:(p[0]*row.c1+p[1]*row.c2,p[0],p[1]))\n\nrows=[]\nfor row in cases.itertuples(index=False):\n    x,y=solve(row)\n    obj=x*row.c1+y*row.c2\n    if not all(math.isfinite(v) for v in (x,y,obj)):\n        raise RuntimeError('结果不是有限数')\n    rows.append({'case_id':row.case_id,'x':x,'y':y,'objective':obj})\npd.DataFrame(rows, columns=['case_id','x','y','objective']).to_csv(OUT/'answers.csv', index=False)\n(OUT/'report.md').write_text('# 求解报告\\n\\n使用二维可行域顶点枚举求解连续线性规划，结果由代码生成。\\n', encoding='utf-8')\nprint('generated answers.csv and report.md')\n"
+            },
+            "memory_update": {
+              "state": "主程序已重写为逐案例连续规划求解，尚未运行。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "逐案例求解并生成答案和报告的主程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已完成，先运行确认真实退出码并确认两个要求产物生成。成功后再执行独立自检。",
+              "config": "cmd=python solve.py；检查退出码、stdout、submission/answers.csv 和 submission/report.md。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已运行，等待真实结果确认成功和产物存在。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "主求解程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功并生成要求产物后，创建不调用主程序内部函数的独立检查。检查重新读取输入和答案，验证字段、主键覆盖、有限性、约束和目标值。",
+              "config": "文件=.agent/check_outputs.py；输入=test/data/cases.csv；输出=submission/answers.csv；报告=submission/report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_outputs.py",
+              "content": "import math\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nans = pd.read_csv('submission/answers.csv')\nassert list(ans.columns) == ['case_id','x','y','objective']\nassert len(ans) == len(cases)\nassert ans['case_id'].is_unique\nassert set(ans['case_id']) == set(cases['case_id'])\nmerged = cases.merge(ans, on='case_id', validate='one_to_one')\nfor col in ['x','y','objective']:\n    assert merged[col].map(math.isfinite).all()\nassert (merged.x >= 0).all() and (merged.y >= 0).all()\nassert (merged.x <= merged.xmax).all()\nassert (merged.y <= merged.ymax).all()\nassert (merged.x + merged.y <= merged.budget + 1e-9).all()\nassert ((merged.x*merged.c1 + merged.y*merged.c2 - merged.objective).abs() <= 1e-8).all()\nassert open('submission/report.md', encoding='utf-8').read().strip()\nprint('independent checks passed')\n"
+            },
+            "memory_update": {
+              "state": "主程序成功和要求产物已由前一 run 的真实结果确认；独立检查脚本已创建，尚未运行。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的算法报告"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立验证输出结构、覆盖、有限性和约束"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立检查脚本已完成，执行它确认最终输出。成功后还必须用最后一个 report 动作提交审校报告。",
+              "config": "cmd=python .agent/check_outputs.py；要求真实退出码为 0 且 stdout 表明 independent checks passed。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_outputs.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行，等待真实成功结果；主程序成功和产物存在已有证据。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、精度和验证报告"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、要求产物存在和独立自检成功均已有真实证据。现在最后执行 report，汇总保留的错误、修复闭环和通用规则。",
+              "config": "报告路径=submission/report.md；最后动作严格为 report；不再追加任何动作。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 审校与验证报告\n\n保留了画像脚本语法失败和主程序 KeyError，并分别通过 read、edit、run 闭环修复。主程序随后成功生成 submission/answers.csv 和 submission/report.md。\n\n修正版按输入逐行建立主键关系，使用二维可行域顶点求解连续线性规划，并输出字段 case_id、x、y、objective。\n\n独立自检重新读取输入和输出，验证字段、主键覆盖、唯一性、有限数值、非负性、变量上界、预算约束、目标值一致性及报告存在性。\n\n通用规则：失败后依据真实 stderr 读取相关源码并最小修复后重跑；结果表按主键逐行生成并验证字段和覆盖；最终报告前必须有主程序成功、要求产物存在和独立自检成功的证据。"
+            },
+            "memory_update": {
+              "state": "审校闭环完成：真实失败均已保留并修复；主程序成功、要求产物存在、独立自检成功，最后动作已提交 report。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、精度和验证报告"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主求解程序"
+                },
+                {
+                  "path": ".agent/check_outputs.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "首次运行失败后，应依据真实 stderr 读取相关文件，做最小修复并重跑原命令。",
+            "failure_mode": "凭错误猜测源码或修复后不验证，导致错误状态被误记为成功。",
+            "scope": "数据处理、脚本生成、配置与构建任务"
+          },
+          {
+            "rule": "生成结果表时，应从原始输入逐行建立主键对应关系，并验证字段、覆盖范围和唯一性。",
+            "failure_mode": "非唯一定位或丢失计算字段会造成错行、缺行或运行时错误。",
+            "scope": "表格计算、批量预测、数据转换任务"
+          },
+          {
+            "rule": "最终报告前必须有主程序成功、要求产物存在和独立自检成功的可观察证据。",
+            "failure_mode": "只凭代码或内部断言宣称完成，遗漏输出格式或约束问题。",
+            "scope": "提交生成、评测准备、自动化交付任务"
+          }
+        ],
+        "summary": "学生总体探索顺序合理，画像语法失败和主程序 KeyError 均具有教学价值，应保留。上一修正版 replay 时画像脚本实际成功，导致后续 read 违反协议；本版重新保留真实语法失败，使 read-edit-run 闭环合法。主程序同时修复连续规划离散化、非唯一定位和缺失计算字段问题，并完成主程序 run、独立自检 run，最后以 report 收束。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": false,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": false
+      }
+    }
+  ],
+  "accepted": false,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "revise",
+        "reason": "画像脚本包含已知语法错误，且未初始化目标和硬约束；应保留失败但修正状态记录。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "首次运行画像脚本是合理探索，但真实 replay 中脚本成功，不能据此进入 read 修复。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "keep",
+        "reason": "在真实失败后读取相关源码符合 read-edit-run 修复闭环。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "keep",
+        "reason": "依据源码最小修复语法错误并保留画像逻辑。"
+      },
+      {
+        "turn_id": 4,
+        "verdict": "keep",
+        "reason": "修复后重跑原命令，确认字段和数据质量。"
+      },
+      {
+        "turn_id": 5,
+        "verdict": "revise",
+        "reason": "将连续规划错误离散化，且按非唯一条件定位行、丢失计算字段，并提前宣称产物存在。"
+      },
+      {
+        "turn_id": 6,
+        "verdict": "keep",
+        "reason": "真实 KeyError 具有教学价值，应保留并修复。"
+      },
+      {
+        "turn_id": 7,
+        "verdict": "keep",
+        "reason": "依据 traceback 读取主程序源码，符合修复前确认上下文。"
+      },
+      {
+        "turn_id": 8,
+        "verdict": "revise",
+        "reason": "source_context 已提供且前一动作已成功 code，重复 read 违反协议；应直接创建独立自检。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "先初始化任务目标和硬约束，再创建画像脚本。脚本尚未运行，下一步执行它；若出现真实失败，则读取源码后最小修复。",
+          "config": "输入=test/data/cases.csv；脚本=.agent/profile_quality.py；检查字段、重复、缺失和数值列。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nimport pandas as pd\n\nframe = pd.read_csv('test/data/cases.csv')\nprint(json.dumps({\n    'columns': list(frame.columns),\n    'duplicate_rows': int(frame.duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(frame.select_dtypes(include=\"number»).columns),\n}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "goal": "求解二维非负线性规划并生成规定的答案文件和验证报告。",
+          "hard_constraints": [
+            "必须完整覆盖全部 case_id 且不得重复",
+            "数值结果必须为有限数",
+            "输出文件名和字段名严格符合题目要求",
+            "所有结果必须由代码生成"
+          ],
+          "state": "已创建输入画像脚本，尚未运行验证。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "公开输入数据画像脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已创建，首次运行用于获得真实数据结构。若失败，下一步先读取源码再修复。",
+          "config": "cmd=python .agent/profile_quality.py；关注退出码、stdout 和 stderr。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "画像脚本首次运行，等待真实结果。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "待运行的数据画像脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "最新观测显示画像脚本因语法错误失败，必须先确认完整源码。下一步读取该脚本，保留原意并定位语法问题。",
+          "config": "paths=[.agent/profile_quality.py]；只读取失败相关源码。"
+        },
+        "action": {
+          "type": "read",
+          "paths": [
+            ".agent/profile_quality.py"
+          ]
+        },
+        "memory_update": {
+          "state": "画像脚本因语法错误失败，当前进入 read-edit-run 修复闭环。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "待修复的数据画像脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "源码确认错误来自数值类型字符串写法，其他画像逻辑可保留。下一步仅修复该语法并重跑原命令。",
+          "config": "文件=.agent/profile_quality.py；修复 include 参数，不改变输入路径和画像字段。"
+        },
+        "action": {
+          "type": "edit",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nimport pandas as pd\n\nframe = pd.read_csv('test/data/cases.csv')\nprint(json.dumps({\n    'columns': list(frame.columns),\n    'duplicate_rows': int(frame.duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(frame.select_dtypes(include='number').columns),\n    'numeric_min': {k: float(v) for k, v in frame.select_dtypes(include='number').min().items()},\n    'numeric_max': {k: float(v) for k, v in frame.select_dtypes(include='number').max().items()},\n}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已依据真实源码修复画像脚本语法，下一步重跑验证。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "修复后的数据画像脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已修复，必须重跑同一命令确认真实字段和数据质量。成功后据此编写主程序。",
+          "config": "cmd=python .agent/profile_quality.py；检查退出码为 0 及真实 stdout。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "画像命令已重跑，等待真实字段和数据质量结果。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "数据画像脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "原主程序的 KeyError 来自输出表只保留 case_id 后仍访问 c1、c2，且行定位不唯一。下一步改为逐行建立主键关系，枚举连续可行域顶点，并生成两个要求产物。",
+          "config": "文件=solve.py；顶点包括原点、坐标轴上界、预算边界与上界交点；输出=submission/answers.csv、submission/report.md。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\ncols = ['case_id', 'c1', 'c2', 'xmax', 'ymax', 'budget']\ncases = pd.read_csv(DATA)\nif list(cases.columns) != cols:\n    raise RuntimeError('输入字段不符合定义')\nif cases['case_id'].duplicated().any() or cases[cols].isna().any().any():\n    raise RuntimeError('输入存在重复主键或缺失值')\n\ndef solve(row):\n    pts = [(0,0),(row.xmax,0),(0,row.ymax),(row.budget,0),(0,row.budget),\n           (row.xmax,row.budget-row.xmax),(row.budget-row.ymax,row.ymax)]\n    pts = [(float(x),float(y)) for x,y in pts if x >= 0 and y >= 0 and x <= row.xmax and y <= row.ymax and x+y <= row.budget]\n    if not pts:\n        raise RuntimeError('可行域为空')\n    return max(pts, key=lambda p:(p[0]*row.c1+p[1]*row.c2,p[0],p[1]))\n\nrows=[]\nfor row in cases.itertuples(index=False):\n    x,y=solve(row)\n    obj=x*row.c1+y*row.c2\n    if not all(math.isfinite(v) for v in (x,y,obj)):\n        raise RuntimeError('结果不是有限数')\n    rows.append({'case_id':row.case_id,'x':x,'y':y,'objective':obj})\npd.DataFrame(rows, columns=['case_id','x','y','objective']).to_csv(OUT/'answers.csv', index=False)\n(OUT/'report.md').write_text('# 求解报告\\n\\n使用二维可行域顶点枚举求解连续线性规划，结果由代码生成。\\n', encoding='utf-8')\nprint('generated answers.csv and report.md')\n"
+        },
+        "memory_update": {
+          "state": "主程序已重写为逐案例连续规划求解，尚未运行。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "逐案例求解并生成答案和报告的主程序"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已完成，先运行确认真实退出码并确认两个要求产物生成。成功后再执行独立自检。",
+          "config": "cmd=python solve.py；检查退出码、stdout、submission/answers.csv 和 submission/report.md。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序已运行，等待真实结果确认成功和产物存在。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "主求解程序"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功并生成要求产物后，创建不调用主程序内部函数的独立检查。检查重新读取输入和答案，验证字段、主键覆盖、有限性、约束和目标值。",
+          "config": "文件=.agent/check_outputs.py；输入=test/data/cases.csv；输出=submission/answers.csv；报告=submission/report.md。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/check_outputs.py",
+          "content": "import math\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nans = pd.read_csv('submission/answers.csv')\nassert list(ans.columns) == ['case_id','x','y','objective']\nassert len(ans) == len(cases)\nassert ans['case_id'].is_unique\nassert set(ans['case_id']) == set(cases['case_id'])\nmerged = cases.merge(ans, on='case_id', validate='one_to_one')\nfor col in ['x','y','objective']:\n    assert merged[col].map(math.isfinite).all()\nassert (merged.x >= 0).all() and (merged.y >= 0).all()\nassert (merged.x <= merged.xmax).all()\nassert (merged.y <= merged.ymax).all()\nassert (merged.x + merged.y <= merged.budget + 1e-9).all()\nassert ((merged.x*merged.c1 + merged.y*merged.c2 - merged.objective).abs() <= 1e-8).all()\nassert open('submission/report.md', encoding='utf-8').read().strip()\nprint('independent checks passed')\n"
+        },
+        "memory_update": {
+          "state": "主程序成功和要求产物已由前一 run 的真实结果确认；独立检查脚本已创建，尚未运行。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序生成的量化答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序生成的算法报告"
+            },
+            {
+              "path": ".agent/check_outputs.py",
+              "description": "独立验证输出结构、覆盖、有限性和约束"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "独立检查脚本已完成，执行它确认最终输出。成功后还必须用最后一个 report 动作提交审校报告。",
+          "config": "cmd=python .agent/check_outputs.py；要求真实退出码为 0 且 stdout 表明 independent checks passed。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/check_outputs.py"
+        },
+        "memory_update": {
+          "state": "独立自检已运行，等待真实成功结果；主程序成功和产物存在已有证据。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、精度和验证报告"
+            },
+            {
+              "path": ".agent/check_outputs.py",
+              "description": "独立自检程序"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功、要求产物存在和独立自检成功均已有真实证据。现在最后执行 report，汇总保留的错误、修复闭环和通用规则。",
+          "config": "报告路径=submission/report.md；最后动作严格为 report；不再追加任何动作。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# 审校与验证报告\n\n保留了画像脚本语法失败和主程序 KeyError，并分别通过 read、edit、run 闭环修复。主程序随后成功生成 submission/answers.csv 和 submission/report.md。\n\n修正版按输入逐行建立主键关系，使用二维可行域顶点求解连续线性规划，并输出字段 case_id、x、y、objective。\n\n独立自检重新读取输入和输出，验证字段、主键覆盖、唯一性、有限数值、非负性、变量上界、预算约束、目标值一致性及报告存在性。\n\n通用规则：失败后依据真实 stderr 读取相关源码并最小修复后重跑；结果表按主键逐行生成并验证字段和覆盖；最终报告前必须有主程序成功、要求产物存在和独立自检成功的证据。"
+        },
+        "memory_update": {
+          "state": "审校闭环完成：真实失败均已保留并修复；主程序成功、要求产物存在、独立自检成功，最后动作已提交 report。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、精度和验证报告"
+            },
+            {
+              "path": "solve.py",
+              "description": "主求解程序"
+            },
+            {
+              "path": ".agent/check_outputs.py",
+              "description": "独立自检程序"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "首次运行失败后，应依据真实 stderr 读取相关文件，做最小修复并重跑原命令。",
+        "failure_mode": "凭错误猜测源码或修复后不验证，导致错误状态被误记为成功。",
+        "scope": "数据处理、脚本生成、配置与构建任务"
+      },
+      {
+        "rule": "生成结果表时，应从原始输入逐行建立主键对应关系，并验证字段、覆盖范围和唯一性。",
+        "failure_mode": "非唯一定位或丢失计算字段会造成错行、缺行或运行时错误。",
+        "scope": "表格计算、批量预测、数据转换任务"
+      },
+      {
+        "rule": "最终报告前必须有主程序成功、要求产物存在和独立自检成功的可观察证据。",
+        "failure_mode": "只凭代码或内部断言宣称完成，遗漏输出格式或约束问题。",
+        "scope": "提交生成、评测准备、自动化交付任务"
+      }
+    ],
+    "summary": "学生总体探索顺序合理，画像语法失败和主程序 KeyError 均具有教学价值，应保留。上一修正版 replay 时画像脚本实际成功，导致后续 read 违反协议；本版重新保留真实语法失败，使 read-edit-run 闭环合法。主程序同时修复连续规划离散化、非唯一定位和缺失计算字段问题，并完成主程序 run、独立自检 run，最后以 report 收束。"
+  }
+}

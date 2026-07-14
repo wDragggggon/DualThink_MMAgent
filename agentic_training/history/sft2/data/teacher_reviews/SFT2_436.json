@@ -1,0 +1,403 @@
+{
+  "task_id": "SFT2_436",
+  "student_trajectory_id": "SFT2_436_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "基于空白初始观测先检查公开输入，action schema 正确，脚本范围和硬约束记录清楚。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "运行画像脚本并依据真实 stdout 判断字段、缺失值和数值范围，run 合法且结果成功。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "创建动作合法，但实现遗漏权重步长网格、错误推导了权重公式、硬编码 risk_aversion、将 objective 舍入到两位且未生成 report；还未验证全部 case_id、有限数和输出字段。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "revise",
+            "reason": "read 动作本身符合字段格式，但环境协议要求 latest_obs 为失败观测；当前没有可读失败状态，因此触发 protocol_failure。应先依据已有代码状态执行可诊断的 run，或在合法观测后再 read。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "当前没有可用执行观测，先检查公开 CSV 的字段、缺失值和重复情况。画像结果将用于确定主程序的输入校验和后续网格计算。",
+              "config": "使用 pandas 读取 test/data/cases.csv；输出行数、字段名、重复 case_id、缺失量和数值字段范围；不修改提交产物。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\ndf = pd.read_csv(path)\nprint(json.dumps({\n    'rows': len(df),\n    'columns': list(df.columns),\n    'duplicate_case_id': int(df['case_id'].duplicated().sum()),\n    'missing': {k: int(v) for k, v in df.isna().sum().items() if v},\n    'numeric_min': {k: float(v) for k, v in df.select_dtypes('number').min().items()},\n    'numeric_max': {k: float(v) for k, v in df.select_dtypes('number').max().items()},\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建输入画像脚本，下一步运行并依据真实观测确认数据结构。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "检查公开 CSV 的结构、重复 case_id、缺失值和数值范围"
+                }
+              ],
+              "goal": "按 0.01 权重网格逐案例最大化期望收益减风险厌恶系数乘方差，并生成两个要求产物。",
+              "hard_constraints": [
+                "完整覆盖全部 case_id 且不得重复",
+                "所有数值结果必须有限",
+                "文件名和字段名必须严格符合题目要求"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已成功运行，真实结果显示 cases.csv 含题目所需数值字段、无缺失且无重复 case_id。现在创建严格使用逐案例 risk_aversion 的网格求解器，并同时生成 answers.csv 和 report.md。",
+              "config": "对 w=0.00,0.01,...,1.00 逐点计算；variance=var1*w^2+2*covariance*w*(1-w)+var2*(1-w)^2；目标=mu1*w+mu2*(1-w)-risk_aversion*variance；输出 10 位小数并校验有限数、行数、唯一 case_id 和字段。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "from pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nrequired = ['case_id', 'mu1', 'mu2', 'var1', 'var2', 'covariance', 'risk_aversion']\ndf = pd.read_csv(DATA)\nif list(df.columns) != required:\n    raise RuntimeError('输入字段不符合题目定义')\nif df.empty or df['case_id'].duplicated().any() or df[required].isna().any().any():\n    raise RuntimeError('输入存在空数据、重复主键或缺失值')\n\nweights = np.arange(0, 101, dtype=float) / 100.0\nrows = []\nfor row in df.itertuples(index=False):\n    w = weights\n    expected = row.mu1 * w + row.mu2 * (1 - w)\n    variance = row.var1 * w**2 + 2 * row.covariance * w * (1 - w) + row.var2 * (1 - w)**2\n    objective = expected - row.risk_aversion * variance\n    if not np.isfinite(objective).all():\n        raise RuntimeError('目标值出现非有限数')\n    best = int(np.argmax(objective))\n    rows.append({'case_id': row.case_id, 'weight_asset1': round(float(w[best]), 2), 'objective': round(float(objective[best]), 10)})\n\nanswers = pd.DataFrame(rows, columns=['case_id', 'weight_asset1', 'objective'])\nif len(answers) != len(df) or answers['case_id'].duplicated().any() or not np.isfinite(answers[['weight_asset1', 'objective']].to_numpy()).all():\n    raise RuntimeError('输出校验失败')\nanswers.to_csv(OUT / 'answers.csv', index=False)\n(OUT / 'report.md').write_text('''# SFT2_436 验证报告\\n\\n算法：对每个案例独立枚举资产1权重 0.00 至 1.00，步长 0.01，选择目标值最大的网格点。\\n\\n方差按 `var1*w^2 + 2*covariance*w*(1-w) + var2*(1-w)^2` 计算，目标为期望收益减 `risk_aversion` 乘方差。objective 保留 10 位小数；程序校验输入字段、case_id 覆盖与唯一性、输出字段以及有限数。\\n''', encoding='utf-8')\nprint(f'generated {len(answers)} cases')\n"
+            },
+            "memory_update": {
+              "state": "主程序已改为逐案例完整网格搜索，risk_aversion 不再硬编码，并会生成答案和报告；下一步执行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "按 0.01 网格求解并生成 answers.csv、report.md"
+                },
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序将生成的逐案例答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序将生成的算法、精度和验证报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已写入完整实现，现运行它并检查退出码与 stdout。成功证据应包括答案和报告均生成，失败则根据原始错误继续 read/edit/run。",
+              "config": "cmd=python solve.py；关注 exit_code、stdout、stderr，以及 submission/answers.csv 和 submission/report.md 是否出现。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序运行成功并报告生成案例数；已获得主程序成功证据，下一步建立独立自检脚本，不复用求解器内部断言。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序成功生成的答案文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序成功生成的报告文件"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已成功生成要求产物。现在创建独立自检，只读取输入和输出，验证字段、case_id 完整唯一、权重确在 0.01 网格、数值有限，并重新计算每个输出权重对应的目标值及网格最优性。",
+              "config": "自检脚本独立实现目标函数；逐案例枚举 101 个网格点，与 answers.csv 的权重和 objective 比较；命令只用于验证，不写入提交文件。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_submission.py",
+              "content": "from pathlib import Path\nimport numpy as np\nimport pandas as pd\n\ninp = pd.read_csv('test/data/cases.csv')\nout = pd.read_csv('submission/answers.csv')\nassert list(out.columns) == ['case_id', 'weight_asset1', 'objective']\nassert len(out) == len(inp)\nassert not out['case_id'].duplicated().any()\nassert set(out['case_id']) == set(inp['case_id'])\nassert np.isfinite(out[['weight_asset1', 'objective']].to_numpy()).all()\nassert np.allclose(out['weight_asset1'] * 100, np.round(out['weight_asset1'] * 100))\nfor row in inp.itertuples(index=False):\n    got = out[out.case_id == row.case_id].iloc[0]\n    w = np.arange(101, dtype=float) / 100\n    values = row.mu1*w + row.mu2*(1-w) - row.risk_aversion*(row.var1*w*w + 2*row.covariance*w*(1-w) + row.var2*(1-w)**2)\n    expected = round(float(values[int(round(got.weight_asset1 * 100))]), 10)\n    assert abs(expected - got.objective) < 1e-9\n    assert int(round(got.weight_asset1 * 100)) == int(np.argmax(values))\nassert Path('submission/report.md').is_file()\nprint(f'independent check passed: {len(out)} cases')\n"
+            },
+            "memory_update": {
+              "state": "已创建独立自检脚本，检查逻辑独立于主程序；下一步运行自检并保留其真实成功或失败观测。",
+              "files": [
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立验证答案字段、覆盖、网格、有限数和最优性"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立自检脚本已准备完成，运行后根据 exit_code 和 stdout 判断最终产物是否满足全部硬约束。只有自检成功且报告文件存在，才能进入最终 report。",
+              "config": "cmd=python .agent/check_submission.py；检查 exit_code=0、stdout 中的 passed、answers.csv 字段与 report.md 存在性。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_submission.py"
+            },
+            "memory_update": {
+              "state": "独立自检成功，已获得最终 report 所需的三类真实证据：主程序成功、answers.csv 与 report.md 存在、独立校验通过。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "已由主程序生成并通过独立自检"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已由主程序生成且文件存在"
+                },
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立自检已成功运行"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序和独立自检均成功，要求产物已存在且字段、覆盖、有限数和网格最优性均已验证。现在提交最终报告，保留算法、精度和验证说明。",
+              "config": "报告路径严格为 submission/report.md；内容说明 0.01 网格、方差公式、objective 精度以及独立自检结果。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# SFT2_436 验证报告\n\n算法：对每个案例独立枚举资产1权重 0.00 至 1.00，步长 0.01，选择目标值最大的网格点。\n\n方差按 `var1*w^2 + 2*covariance*w*(1-w) + var2*(1-w)^2` 计算，目标为期望收益减 `risk_aversion` 乘方差。objective 保留 10 位小数。\n\n验证：主程序成功生成 `submission/answers.csv` 和本报告；独立自检确认字段、case_id 完整且唯一、权重位于指定网格、结果有限，并重新计算目标值和网格最优性后通过。"
+            },
+            "memory_update": {
+              "state": "审校后的执行闭环完成，最终报告已提交。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度和验证说明"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "先用真实观测确认输入结构，再让实现逐案例使用输入中的参数，避免把样例或单个观测值写成全局常量。",
+            "failure_mode": "硬编码参数导致多案例结果错误。",
+            "scope": "表格建模、批量统计、参数化优化"
+          },
+          {
+            "rule": "题目规定离散搜索时，必须直接枚举规定网格并验证输出属于该网格，同时明确并验证目标函数。",
+            "failure_mode": "用连续解、错误推导或未经验证的近似替代离散约束。",
+            "scope": "组合优化、调度、资源配置"
+          },
+          {
+            "rule": "主程序成功不等于任务完成；在最终报告前必须检查产物路径、字段、覆盖唯一性、有限数，并运行独立自检。",
+            "failure_mode": "遗漏必需文件或把主程序自身的同一错误带入验证。",
+            "scope": "数据处理、机器学习评测、文件交付"
+          }
+        ],
+        "summary": "学生前两轮探索和画像运行均合理；主要问题在第三轮把错误的连续推导和硬编码参数写入主程序，并遗漏报告及独立验证。修正版保留有教学价值的实现修正，通过主程序生成两个产物，再用独立脚本验证全部硬约束，最后以 submission/report.md 收尾。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": true,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 2,
+        "private_evaluator_passed": true
+      }
+    }
+  ],
+  "accepted": true,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "基于空白初始观测先检查公开输入，action schema 正确，脚本范围和硬约束记录清楚。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "运行画像脚本并依据真实 stdout 判断字段、缺失值和数值范围，run 合法且结果成功。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "创建动作合法，但实现遗漏权重步长网格、错误推导了权重公式、硬编码 risk_aversion、将 objective 舍入到两位且未生成 report；还未验证全部 case_id、有限数和输出字段。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "revise",
+        "reason": "read 动作本身符合字段格式，但环境协议要求 latest_obs 为失败观测；当前没有可读失败状态，因此触发 protocol_failure。应先依据已有代码状态执行可诊断的 run，或在合法观测后再 read。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "当前没有可用执行观测，先检查公开 CSV 的字段、缺失值和重复情况。画像结果将用于确定主程序的输入校验和后续网格计算。",
+          "config": "使用 pandas 读取 test/data/cases.csv；输出行数、字段名、重复 case_id、缺失量和数值字段范围；不修改提交产物。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\ndf = pd.read_csv(path)\nprint(json.dumps({\n    'rows': len(df),\n    'columns': list(df.columns),\n    'duplicate_case_id': int(df['case_id'].duplicated().sum()),\n    'missing': {k: int(v) for k, v in df.isna().sum().items() if v},\n    'numeric_min': {k: float(v) for k, v in df.select_dtypes('number').min().items()},\n    'numeric_max': {k: float(v) for k, v in df.select_dtypes('number').max().items()},\n}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已创建输入画像脚本，下一步运行并依据真实观测确认数据结构。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "检查公开 CSV 的结构、重复 case_id、缺失值和数值范围"
+            }
+          ],
+          "goal": "按 0.01 权重网格逐案例最大化期望收益减风险厌恶系数乘方差，并生成两个要求产物。",
+          "hard_constraints": [
+            "完整覆盖全部 case_id 且不得重复",
+            "所有数值结果必须有限",
+            "文件名和字段名必须严格符合题目要求"
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已成功运行，真实结果显示 cases.csv 含题目所需数值字段、无缺失且无重复 case_id。现在创建严格使用逐案例 risk_aversion 的网格求解器，并同时生成 answers.csv 和 report.md。",
+          "config": "对 w=0.00,0.01,...,1.00 逐点计算；variance=var1*w^2+2*covariance*w*(1-w)+var2*(1-w)^2；目标=mu1*w+mu2*(1-w)-risk_aversion*variance；输出 10 位小数并校验有限数、行数、唯一 case_id 和字段。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "from pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nrequired = ['case_id', 'mu1', 'mu2', 'var1', 'var2', 'covariance', 'risk_aversion']\ndf = pd.read_csv(DATA)\nif list(df.columns) != required:\n    raise RuntimeError('输入字段不符合题目定义')\nif df.empty or df['case_id'].duplicated().any() or df[required].isna().any().any():\n    raise RuntimeError('输入存在空数据、重复主键或缺失值')\n\nweights = np.arange(0, 101, dtype=float) / 100.0\nrows = []\nfor row in df.itertuples(index=False):\n    w = weights\n    expected = row.mu1 * w + row.mu2 * (1 - w)\n    variance = row.var1 * w**2 + 2 * row.covariance * w * (1 - w) + row.var2 * (1 - w)**2\n    objective = expected - row.risk_aversion * variance\n    if not np.isfinite(objective).all():\n        raise RuntimeError('目标值出现非有限数')\n    best = int(np.argmax(objective))\n    rows.append({'case_id': row.case_id, 'weight_asset1': round(float(w[best]), 2), 'objective': round(float(objective[best]), 10)})\n\nanswers = pd.DataFrame(rows, columns=['case_id', 'weight_asset1', 'objective'])\nif len(answers) != len(df) or answers['case_id'].duplicated().any() or not np.isfinite(answers[['weight_asset1', 'objective']].to_numpy()).all():\n    raise RuntimeError('输出校验失败')\nanswers.to_csv(OUT / 'answers.csv', index=False)\n(OUT / 'report.md').write_text('''# SFT2_436 验证报告\\n\\n算法：对每个案例独立枚举资产1权重 0.00 至 1.00，步长 0.01，选择目标值最大的网格点。\\n\\n方差按 `var1*w^2 + 2*covariance*w*(1-w) + var2*(1-w)^2` 计算，目标为期望收益减 `risk_aversion` 乘方差。objective 保留 10 位小数；程序校验输入字段、case_id 覆盖与唯一性、输出字段以及有限数。\\n''', encoding='utf-8')\nprint(f'generated {len(answers)} cases')\n"
+        },
+        "memory_update": {
+          "state": "主程序已改为逐案例完整网格搜索，risk_aversion 不再硬编码，并会生成答案和报告；下一步执行主程序。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "按 0.01 网格求解并生成 answers.csv、report.md"
+            },
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序将生成的逐案例答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序将生成的算法、精度和验证报告"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已写入完整实现，现运行它并检查退出码与 stdout。成功证据应包括答案和报告均生成，失败则根据原始错误继续 read/edit/run。",
+          "config": "cmd=python solve.py；关注 exit_code、stdout、stderr，以及 submission/answers.csv 和 submission/report.md 是否出现。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序运行成功并报告生成案例数；已获得主程序成功证据，下一步建立独立自检脚本，不复用求解器内部断言。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序成功生成的答案文件"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序成功生成的报告文件"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已成功生成要求产物。现在创建独立自检，只读取输入和输出，验证字段、case_id 完整唯一、权重确在 0.01 网格、数值有限，并重新计算每个输出权重对应的目标值及网格最优性。",
+          "config": "自检脚本独立实现目标函数；逐案例枚举 101 个网格点，与 answers.csv 的权重和 objective 比较；命令只用于验证，不写入提交文件。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/check_submission.py",
+          "content": "from pathlib import Path\nimport numpy as np\nimport pandas as pd\n\ninp = pd.read_csv('test/data/cases.csv')\nout = pd.read_csv('submission/answers.csv')\nassert list(out.columns) == ['case_id', 'weight_asset1', 'objective']\nassert len(out) == len(inp)\nassert not out['case_id'].duplicated().any()\nassert set(out['case_id']) == set(inp['case_id'])\nassert np.isfinite(out[['weight_asset1', 'objective']].to_numpy()).all()\nassert np.allclose(out['weight_asset1'] * 100, np.round(out['weight_asset1'] * 100))\nfor row in inp.itertuples(index=False):\n    got = out[out.case_id == row.case_id].iloc[0]\n    w = np.arange(101, dtype=float) / 100\n    values = row.mu1*w + row.mu2*(1-w) - row.risk_aversion*(row.var1*w*w + 2*row.covariance*w*(1-w) + row.var2*(1-w)**2)\n    expected = round(float(values[int(round(got.weight_asset1 * 100))]), 10)\n    assert abs(expected - got.objective) < 1e-9\n    assert int(round(got.weight_asset1 * 100)) == int(np.argmax(values))\nassert Path('submission/report.md').is_file()\nprint(f'independent check passed: {len(out)} cases')\n"
+        },
+        "memory_update": {
+          "state": "已创建独立自检脚本，检查逻辑独立于主程序；下一步运行自检并保留其真实成功或失败观测。",
+          "files": [
+            {
+              "path": ".agent/check_submission.py",
+              "description": "独立验证答案字段、覆盖、网格、有限数和最优性"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "独立自检脚本已准备完成，运行后根据 exit_code 和 stdout 判断最终产物是否满足全部硬约束。只有自检成功且报告文件存在，才能进入最终 report。",
+          "config": "cmd=python .agent/check_submission.py；检查 exit_code=0、stdout 中的 passed、answers.csv 字段与 report.md 存在性。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/check_submission.py"
+        },
+        "memory_update": {
+          "state": "独立自检成功，已获得最终 report 所需的三类真实证据：主程序成功、answers.csv 与 report.md 存在、独立校验通过。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "已由主程序生成并通过独立自检"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "已由主程序生成且文件存在"
+            },
+            {
+              "path": ".agent/check_submission.py",
+              "description": "独立自检已成功运行"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序和独立自检均成功，要求产物已存在且字段、覆盖、有限数和网格最优性均已验证。现在提交最终报告，保留算法、精度和验证说明。",
+          "config": "报告路径严格为 submission/report.md；内容说明 0.01 网格、方差公式、objective 精度以及独立自检结果。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# SFT2_436 验证报告\n\n算法：对每个案例独立枚举资产1权重 0.00 至 1.00，步长 0.01，选择目标值最大的网格点。\n\n方差按 `var1*w^2 + 2*covariance*w*(1-w) + var2*(1-w)^2` 计算，目标为期望收益减 `risk_aversion` 乘方差。objective 保留 10 位小数。\n\n验证：主程序成功生成 `submission/answers.csv` 和本报告；独立自检确认字段、case_id 完整且唯一、权重位于指定网格、结果有限，并重新计算目标值和网格最优性后通过。"
+        },
+        "memory_update": {
+          "state": "审校后的执行闭环完成，最终报告已提交。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "先用真实观测确认输入结构，再让实现逐案例使用输入中的参数，避免把样例或单个观测值写成全局常量。",
+        "failure_mode": "硬编码参数导致多案例结果错误。",
+        "scope": "表格建模、批量统计、参数化优化"
+      },
+      {
+        "rule": "题目规定离散搜索时，必须直接枚举规定网格并验证输出属于该网格，同时明确并验证目标函数。",
+        "failure_mode": "用连续解、错误推导或未经验证的近似替代离散约束。",
+        "scope": "组合优化、调度、资源配置"
+      },
+      {
+        "rule": "主程序成功不等于任务完成；在最终报告前必须检查产物路径、字段、覆盖唯一性、有限数，并运行独立自检。",
+        "failure_mode": "遗漏必需文件或把主程序自身的同一错误带入验证。",
+        "scope": "数据处理、机器学习评测、文件交付"
+      }
+    ],
+    "summary": "学生前两轮探索和画像运行均合理；主要问题在第三轮把错误的连续推导和硬编码参数写入主程序，并遗漏报告及独立验证。修正版保留有教学价值的实现修正，通过主程序生成两个产物，再用独立脚本验证全部硬约束，最后以 submission/report.md 收尾。"
+  }
+}

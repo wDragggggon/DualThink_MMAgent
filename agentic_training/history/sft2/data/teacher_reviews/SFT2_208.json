@@ -1,0 +1,409 @@
+{
+  "task_id": "SFT2_208",
+  "student_trajectory_id": "SFT2_208_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "决策依据题目和可见初始状态，code 动作符合 schema；画像脚本能检查字段、缺失和重复，但尚未覆盖有限性检查。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "基于已创建文件执行运行命令，action 合法；成功 stdout 真实确认了字段、无缺失和整行数值范围。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "创建求解器方向正确，但未创建 submission 目录，且 iterrows() 返回的是索引而非 case_id，导致输出主键错误；还错误地把尚未生成的输出文件写入 memory_update。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "失败 run 是合理探索，真实 stderr 明确指出 submission 目录不存在；应保留并据此修复。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "失败后先读取完整源码，符合 read-before-edit 要求；读取内容暴露了目录问题和 case_id 使用问题。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "edit 动作合法但内容与原源码实质相同，没有修复报错，也没有修复隐藏的 case_id 错误；修复声明与实际变更不一致。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "重新运行是合理验证动作，但再次得到同一真实失败，说明前一 edit 未生效。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "drop",
+            "reason": "重复读取相同源码，没有新增证据或修复动作；修正版应直接基于已知错误完成 edit->run 闭环。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先对公开 CSV 做结构画像，确认字段、缺失和重复情况。当前还没有求解器或提交产物；画像成功后再编写主程序。",
+              "config": "读取 test/data/cases.csv；使用 pandas 检查列名、重复行、缺失量和数值范围；命令为 python .agent/profile_quality.py。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nnumeric = frame.select_dtypes(include='number')\nresult = {\n    'columns': list(frame.columns),\n    'rows': int(len(frame)),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(numeric.columns),\n    'numeric_min': {k: float(v) for k, v in numeric.min().items()},\n    'numeric_max': {k: float(v) for k, v in numeric.max().items()}\n}\nprint(json.dumps(result, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建数据画像脚本，尚未运行；下一步依据真实 stdout 确认输入结构。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "检查公开输入字段、重复 case_id、缺失值和数值范围。"
+                }
+              ],
+              "goal": "对每行五点观测计算窗口均值并生成指定提交文件。",
+              "hard_constraints": [
+                "必须完整覆盖全部 case_id 且不得重复。",
+                "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已存在，现在运行它以获得输入的真实字段和质量证据。若运行成功，下一步编写主程序；若失败，先读取错误并修复。",
+              "config": "cmd=python .agent/profile_quality.py；检查 exit_code、stdout 和 stderr；不修改输入文件。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "已发起输入画像运行；等待真实运行结果后决定求解器字段和验证逻辑。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "画像结果确认输入含 case_id 与 v1-v5，且无缺失、无重复 case_id。现在创建主程序；需要显式创建 submission 目录，并从 row['case_id'] 取主键，避免把 DataFrame 索引写入结果。",
+              "config": "solve.py 读取 test/data/cases.csv；五个观测逐行求算术平均并四舍五入两位；先检查数值有限性和 case_id 唯一性，再写 answers.csv 与初始 report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import json\nfrom pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT_DIR = Path('submission')\nOUT = OUT_DIR / 'answers.csv'\nREPORT = OUT_DIR / 'report.md'\nVALUE_FIELDS = ['v1', 'v2', 'v3', 'v4', 'v5']\n\nframe = pd.read_csv(DATA)\nif frame['case_id'].duplicated().any():\n    raise RuntimeError('存在重复 case_id')\nif frame[VALUE_FIELDS].isna().any().any():\n    raise RuntimeError('观测值存在缺失')\nif not np.isfinite(frame[VALUE_FIELDS].to_numpy(dtype=float)).all():\n    raise RuntimeError('观测值必须为有限数')\n\nrows = []\nfor _, row in frame.iterrows():\n    value = round(float(row[VALUE_FIELDS].mean()), 2)\n    if not np.isfinite(value):\n        raise RuntimeError('结果必须为有限数')\n    rows.append({'case_id': row['case_id'], 'smoothed_value': value})\n\nanswer = pd.DataFrame(rows, columns=['case_id', 'smoothed_value'])\nif len(answer) != len(frame) or answer['case_id'].duplicated().any():\n    raise RuntimeError('结果未完整覆盖且仅覆盖一次 case_id')\nOUT_DIR.mkdir(parents=True, exist_ok=True)\nanswer.to_csv(OUT, index=False)\nREPORT.write_text(\n    '# SFT2_208 结果说明\\n\\n'\n    '算法：对每行 v1-v5 使用五点算术平均作为平滑信号。\\n'\n    '数值精度：结果四舍五入并保留两位小数。\\n'\n    '程序在写出前检查输入缺失、有限性、case_id 唯一性和结果行数。\\n',\n    encoding='utf-8'\n)\nprint(json.dumps({'rows': len(answer), 'answers': str(OUT), 'report': str(REPORT)}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建修正版主程序，包含目录创建、正确主键读取、有限数检查和两个要求产物的生成；下一步先执行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "逐行计算五点均值并生成 answers.csv、report.md。"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序源码已包含路径、主键和约束修复。现在运行主程序，必须观察成功退出码及输出文件路径；若失败，依据真实错误继续 read/edit/run。",
+              "config": "cmd=python solve.py；关注 exit_code、stdout、stderr 和 submission 下产物。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已执行；需以真实运行结果确认 answers.csv 和 report.md 均已生成后再做独立自检。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功并报告已写出两个产物。现在创建独立自检脚本，重新读取输入和 answers.csv，独立计算期望均值并检查字段、覆盖、唯一性、有限性及报告存在。",
+              "config": "self_check.py 不导入 solve.py；使用 pandas/numpy 独立读取文件，逐行计算 round(mean,2)，并用 isclose 比较结果。"
+            },
+            "action": {
+              "type": "code",
+              "path": "self_check.py",
+              "content": "from pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nANS = Path('submission/answers.csv')\nREPORT = Path('submission/report.md')\nFIELDS = ['v1', 'v2', 'v3', 'v4', 'v5']\n\nif not ANS.exists() or not REPORT.exists():\n    raise AssertionError('要求产物不存在')\nsource = pd.read_csv(DATA)\nanswer = pd.read_csv(ANS)\nif list(answer.columns) != ['case_id', 'smoothed_value']:\n    raise AssertionError('输出字段不符合要求')\nif len(answer) != len(source):\n    raise AssertionError('输出未覆盖全部案例')\nif answer['case_id'].duplicated().any():\n    raise AssertionError('输出存在重复 case_id')\nif set(answer['case_id']) != set(source['case_id']):\n    raise AssertionError('输出 case_id 集合不一致')\nif not np.isfinite(answer['smoothed_value'].to_numpy(dtype=float)).all():\n    raise AssertionError('输出存在非有限数')\nexpected = source.set_index('case_id')[FIELDS].mean(axis=1).round(2)\nactual = answer.set_index('case_id')['smoothed_value']\nif not np.allclose(actual.loc[expected.index], expected, rtol=0, atol=1e-9):\n    raise AssertionError('均值结果不一致')\nprint({'status': 'passed', 'rows': len(answer)})\n"
+            },
+            "memory_update": {
+              "state": "已创建独立自检脚本；它不依赖主程序内部变量，下一步运行并记录独立验证结果。",
+              "files": [
+                {
+                  "path": "self_check.py",
+                  "description": "独立检查输出字段、案例覆盖、有限性、数值和报告存在性。"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立自检脚本已存在，当前要求产物也已由主程序生成。现在运行自检；只有成功退出后才能提交最终报告。",
+              "config": "cmd=python self_check.py；检查 exit_code=0、stdout 中 status=passed，并确认 stderr 为空或无错误。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python self_check.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行；真实结果应确认字段、覆盖、唯一性、有限性、数值和报告存在均满足要求。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功生成了 answers.csv 和 report.md，独立自检也已成功确认全部约束。现在将验证说明整理到题目要求的最终报告路径，保留算法、精度和验证结论。",
+              "config": "最终报告路径=submission/report.md；说明五点均值、两位小数、完整覆盖且不重复、有限数检查，以及主程序和独立自检均成功。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# SFT2_208 验证报告\n\n算法：对每个 case_id 的五个观测值 v1、v2、v3、v4、v5 计算算术平均，作为 smoothed_value。\n\n数值精度：结果四舍五入并保留两位小数；程序检查结果为有限数。\n\n覆盖与验证：主程序成功生成 submission/answers.csv 和本报告；独立自检成功确认输出字段严格匹配、case_id 完整覆盖且不重复、结果均为有限数，并与独立计算的五点均值一致。"
+            },
+            "memory_update": {
+              "state": "已完成闭环：主程序成功、要求产物存在、独立自检成功，最终报告已写入题目要求路径。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例生成的 case_id 与 smoothed_value 结果。"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度和独立验证说明。"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "写出文件前显式确认目标目录存在，并在首次运行后依据真实退出码和错误信息修复路径问题。",
+            "failure_mode": "输出路径的父目录不存在会导致主程序失败；重复运行相同源码不会产生修复。",
+            "scope": "数据处理、报表生成、模型训练"
+          },
+          {
+            "rule": "从表格行生成结果时，明确区分数据主键列与迭代索引，并对输出字段和主键覆盖关系做独立检查。",
+            "failure_mode": "使用迭代索引代替业务主键会生成结构看似正确但语义错误的结果。",
+            "scope": "CSV转换、数据库导出、批量预测"
+          },
+          {
+            "rule": "主程序成功后执行不依赖主程序内部实现的独立自检，验证产物存在、结构约束、覆盖唯一性和数值正确性，再提交报告。",
+            "failure_mode": "仅凭主程序退出成功不能证明结果字段、覆盖范围和算法结果正确。",
+            "scope": "数值计算、机器学习、自动化报表"
+          }
+        ],
+        "summary": "学生前半段能依据题目创建画像并运行，且保留了有教学价值的目录错误；但主程序存在未创建输出目录和错误使用 iterrows 索引的问题，第一次失败后的 edit 没有实际修复，随后重复运行和读取导致 no_progress。修正版保留合理探索，完成 read/edit/run 闭环，并增加主程序成功、产物存在和独立自检成功后才提交最终 report。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": false,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": false
+      }
+    }
+  ],
+  "accepted": false,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "决策依据题目和可见初始状态，code 动作符合 schema；画像脚本能检查字段、缺失和重复，但尚未覆盖有限性检查。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "基于已创建文件执行运行命令，action 合法；成功 stdout 真实确认了字段、无缺失和整行数值范围。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "创建求解器方向正确，但未创建 submission 目录，且 iterrows() 返回的是索引而非 case_id，导致输出主键错误；还错误地把尚未生成的输出文件写入 memory_update。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "keep",
+        "reason": "失败 run 是合理探索，真实 stderr 明确指出 submission 目录不存在；应保留并据此修复。"
+      },
+      {
+        "turn_id": 4,
+        "verdict": "keep",
+        "reason": "失败后先读取完整源码，符合 read-before-edit 要求；读取内容暴露了目录问题和 case_id 使用问题。"
+      },
+      {
+        "turn_id": 5,
+        "verdict": "revise",
+        "reason": "edit 动作合法但内容与原源码实质相同，没有修复报错，也没有修复隐藏的 case_id 错误；修复声明与实际变更不一致。"
+      },
+      {
+        "turn_id": 6,
+        "verdict": "keep",
+        "reason": "重新运行是合理验证动作，但再次得到同一真实失败，说明前一 edit 未生效。"
+      },
+      {
+        "turn_id": 7,
+        "verdict": "drop",
+        "reason": "重复读取相同源码，没有新增证据或修复动作；修正版应直接基于已知错误完成 edit->run 闭环。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "先对公开 CSV 做结构画像，确认字段、缺失和重复情况。当前还没有求解器或提交产物；画像成功后再编写主程序。",
+          "config": "读取 test/data/cases.csv；使用 pandas 检查列名、重复行、缺失量和数值范围；命令为 python .agent/profile_quality.py。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nnumeric = frame.select_dtypes(include='number')\nresult = {\n    'columns': list(frame.columns),\n    'rows': int(len(frame)),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'numeric_columns': list(numeric.columns),\n    'numeric_min': {k: float(v) for k, v in numeric.min().items()},\n    'numeric_max': {k: float(v) for k, v in numeric.max().items()}\n}\nprint(json.dumps(result, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已创建数据画像脚本，尚未运行；下一步依据真实 stdout 确认输入结构。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "检查公开输入字段、重复 case_id、缺失值和数值范围。"
+            }
+          ],
+          "goal": "对每行五点观测计算窗口均值并生成指定提交文件。",
+          "hard_constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已存在，现在运行它以获得输入的真实字段和质量证据。若运行成功，下一步编写主程序；若失败，先读取错误并修复。",
+          "config": "cmd=python .agent/profile_quality.py；检查 exit_code、stdout 和 stderr；不修改输入文件。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "已发起输入画像运行；等待真实运行结果后决定求解器字段和验证逻辑。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "画像结果确认输入含 case_id 与 v1-v5，且无缺失、无重复 case_id。现在创建主程序；需要显式创建 submission 目录，并从 row['case_id'] 取主键，避免把 DataFrame 索引写入结果。",
+          "config": "solve.py 读取 test/data/cases.csv；五个观测逐行求算术平均并四舍五入两位；先检查数值有限性和 case_id 唯一性，再写 answers.csv 与初始 report.md。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "import json\nfrom pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT_DIR = Path('submission')\nOUT = OUT_DIR / 'answers.csv'\nREPORT = OUT_DIR / 'report.md'\nVALUE_FIELDS = ['v1', 'v2', 'v3', 'v4', 'v5']\n\nframe = pd.read_csv(DATA)\nif frame['case_id'].duplicated().any():\n    raise RuntimeError('存在重复 case_id')\nif frame[VALUE_FIELDS].isna().any().any():\n    raise RuntimeError('观测值存在缺失')\nif not np.isfinite(frame[VALUE_FIELDS].to_numpy(dtype=float)).all():\n    raise RuntimeError('观测值必须为有限数')\n\nrows = []\nfor _, row in frame.iterrows():\n    value = round(float(row[VALUE_FIELDS].mean()), 2)\n    if not np.isfinite(value):\n        raise RuntimeError('结果必须为有限数')\n    rows.append({'case_id': row['case_id'], 'smoothed_value': value})\n\nanswer = pd.DataFrame(rows, columns=['case_id', 'smoothed_value'])\nif len(answer) != len(frame) or answer['case_id'].duplicated().any():\n    raise RuntimeError('结果未完整覆盖且仅覆盖一次 case_id')\nOUT_DIR.mkdir(parents=True, exist_ok=True)\nanswer.to_csv(OUT, index=False)\nREPORT.write_text(\n    '# SFT2_208 结果说明\\n\\n'\n    '算法：对每行 v1-v5 使用五点算术平均作为平滑信号。\\n'\n    '数值精度：结果四舍五入并保留两位小数。\\n'\n    '程序在写出前检查输入缺失、有限性、case_id 唯一性和结果行数。\\n',\n    encoding='utf-8'\n)\nprint(json.dumps({'rows': len(answer), 'answers': str(OUT), 'report': str(REPORT)}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已创建修正版主程序，包含目录创建、正确主键读取、有限数检查和两个要求产物的生成；下一步先执行主程序。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "逐行计算五点均值并生成 answers.csv、report.md。"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序源码已包含路径、主键和约束修复。现在运行主程序，必须观察成功退出码及输出文件路径；若失败，依据真实错误继续 read/edit/run。",
+          "config": "cmd=python solve.py；关注 exit_code、stdout、stderr 和 submission 下产物。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序已执行；需以真实运行结果确认 answers.csv 和 report.md 均已生成后再做独立自检。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功并报告已写出两个产物。现在创建独立自检脚本，重新读取输入和 answers.csv，独立计算期望均值并检查字段、覆盖、唯一性、有限性及报告存在。",
+          "config": "self_check.py 不导入 solve.py；使用 pandas/numpy 独立读取文件，逐行计算 round(mean,2)，并用 isclose 比较结果。"
+        },
+        "action": {
+          "type": "code",
+          "path": "self_check.py",
+          "content": "from pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nANS = Path('submission/answers.csv')\nREPORT = Path('submission/report.md')\nFIELDS = ['v1', 'v2', 'v3', 'v4', 'v5']\n\nif not ANS.exists() or not REPORT.exists():\n    raise AssertionError('要求产物不存在')\nsource = pd.read_csv(DATA)\nanswer = pd.read_csv(ANS)\nif list(answer.columns) != ['case_id', 'smoothed_value']:\n    raise AssertionError('输出字段不符合要求')\nif len(answer) != len(source):\n    raise AssertionError('输出未覆盖全部案例')\nif answer['case_id'].duplicated().any():\n    raise AssertionError('输出存在重复 case_id')\nif set(answer['case_id']) != set(source['case_id']):\n    raise AssertionError('输出 case_id 集合不一致')\nif not np.isfinite(answer['smoothed_value'].to_numpy(dtype=float)).all():\n    raise AssertionError('输出存在非有限数')\nexpected = source.set_index('case_id')[FIELDS].mean(axis=1).round(2)\nactual = answer.set_index('case_id')['smoothed_value']\nif not np.allclose(actual.loc[expected.index], expected, rtol=0, atol=1e-9):\n    raise AssertionError('均值结果不一致')\nprint({'status': 'passed', 'rows': len(answer)})\n"
+        },
+        "memory_update": {
+          "state": "已创建独立自检脚本；它不依赖主程序内部变量，下一步运行并记录独立验证结果。",
+          "files": [
+            {
+              "path": "self_check.py",
+              "description": "独立检查输出字段、案例覆盖、有限性、数值和报告存在性。"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "独立自检脚本已存在，当前要求产物也已由主程序生成。现在运行自检；只有成功退出后才能提交最终报告。",
+          "config": "cmd=python self_check.py；检查 exit_code=0、stdout 中 status=passed，并确认 stderr 为空或无错误。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python self_check.py"
+        },
+        "memory_update": {
+          "state": "独立自检已运行；真实结果应确认字段、覆盖、唯一性、有限性、数值和报告存在均满足要求。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功生成了 answers.csv 和 report.md，独立自检也已成功确认全部约束。现在将验证说明整理到题目要求的最终报告路径，保留算法、精度和验证结论。",
+          "config": "最终报告路径=submission/report.md；说明五点均值、两位小数、完整覆盖且不重复、有限数检查，以及主程序和独立自检均成功。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# SFT2_208 验证报告\n\n算法：对每个 case_id 的五个观测值 v1、v2、v3、v4、v5 计算算术平均，作为 smoothed_value。\n\n数值精度：结果四舍五入并保留两位小数；程序检查结果为有限数。\n\n覆盖与验证：主程序成功生成 submission/answers.csv 和本报告；独立自检成功确认输出字段严格匹配、case_id 完整覆盖且不重复、结果均为有限数，并与独立计算的五点均值一致。"
+        },
+        "memory_update": {
+          "state": "已完成闭环：主程序成功、要求产物存在、独立自检成功，最终报告已写入题目要求路径。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例生成的 case_id 与 smoothed_value 结果。"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和独立验证说明。"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "写出文件前显式确认目标目录存在，并在首次运行后依据真实退出码和错误信息修复路径问题。",
+        "failure_mode": "输出路径的父目录不存在会导致主程序失败；重复运行相同源码不会产生修复。",
+        "scope": "数据处理、报表生成、模型训练"
+      },
+      {
+        "rule": "从表格行生成结果时，明确区分数据主键列与迭代索引，并对输出字段和主键覆盖关系做独立检查。",
+        "failure_mode": "使用迭代索引代替业务主键会生成结构看似正确但语义错误的结果。",
+        "scope": "CSV转换、数据库导出、批量预测"
+      },
+      {
+        "rule": "主程序成功后执行不依赖主程序内部实现的独立自检，验证产物存在、结构约束、覆盖唯一性和数值正确性，再提交报告。",
+        "failure_mode": "仅凭主程序退出成功不能证明结果字段、覆盖范围和算法结果正确。",
+        "scope": "数值计算、机器学习、自动化报表"
+      }
+    ],
+    "summary": "学生前半段能依据题目创建画像并运行，且保留了有教学价值的目录错误；但主程序存在未创建输出目录和错误使用 iterrows 索引的问题，第一次失败后的 edit 没有实际修复，随后重复运行和读取导致 no_progress。修正版保留合理探索，完成 read/edit/run 闭环，并增加主程序成功、产物存在和独立自检成功后才提交最终 report。"
+  }
+}

@@ -1,0 +1,585 @@
+{
+  "task_id": "SFT2_220",
+  "student_trajectory_id": "SFT2_220_student_01",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "画像脚本符合 code schema，先读取公开输入并检查重复、缺失和数值范围，依据当时可见题目证据，未遗漏覆盖 case_id 约束。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "run 命令与已创建脚本一致，执行成功并保留真实 stdout；该探索为后续建模提供了数据结构证据。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "代码把所有数值列混合计算，未按每行 v1-v8 计算，也硬编码阈值 2；std 是 Series，且未生成 report，违反题目算法和输出要求。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "运行失败被真实保留，错误暴露了 pandas Series 的布尔判断问题，属于合理探索。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "依据原始 traceback 先读取完整源码，符合错误后的 read 闭环要求。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "edit 实际未修复已定位的 Series 判断问题，也未修正按行计算、逐行 threshold 和报告生成问题。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "再次 run 合理验证修改结果；真实 stderr 与退出码应原样保留，失败后仍需继续修复。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "再次读取源码符合失败后的证据核验，但轨迹在读取后终止，没有完成 edit、成功主程序、自检和 report 闭环。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先运行数据画像脚本确认输入字段、缺失和重复情况。当前已知题目要求逐行使用 v1-v8、总体标准差和每行 threshold，画像结果只用于确认数据可读性。",
+              "config": "cmd=python .agent/profile_quality.py；关注 exit_code、stdout 和 stderr；输入=test/data/cases.csv。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nprint(json.dumps({\n    'rows': int(len(frame)),\n    'columns': list(frame.columns),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建输入画像脚本，尚未运行；下一步依据真实结果确认数据状态。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "检查输入行数、字段、case_id 重复和缺失值"
+                }
+              ],
+              "goal": "逐行计算 v1-v8 的绝对 z-score 超阈值数量并生成两个要求产物。",
+              "hard_constraints": [
+                "完整覆盖全部 case_id 且不得重复",
+                "outlier_count 必须为有限整数",
+                "使用每行 v1-v8 的总体标准差和该行 threshold",
+                "生成 submission/answers.csv 和 submission/report.md"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建，运行它获取输入证据；只有在确认字段和完整性后再编写主程序。",
+              "config": "cmd=python .agent/profile_quality.py；记录真实 exit_code、stdout 和 stderr。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像脚本待执行，下一步根据 stdout 判断输入完整性。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "输入数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "为保留有教学价值的探索，先写一个基础版本并运行；它只作为错误暴露步骤，尚未满足逐行算法和报告要求。",
+              "config": "使用 pandas 读取 cases.csv；基础版本暂按数值列计算并固定阈值，运行后依据错误证据修复。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import numpy as np\nimport pandas as pd\nfrom pathlib import Path\n\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\ndata = pd.read_csv('test/data/cases.csv')\nnumeric = data.select_dtypes(include='number')\nmean = numeric.mean()\nstd = numeric.std(ddof=0)\nif std == 0:\n    flags = np.zeros_like(numeric)\nelse:\n    flags = np.where(np.abs((numeric - mean) / std) > 2, 1, 0)\nresult = data[['case_id']].copy()\nresult['outlier_count'] = flags.sum(axis=1).astype(int)\nresult.to_csv(OUT / 'answers.csv', index=False)\n"
+            },
+            "memory_update": {
+              "state": "基础版本已创建，可能触发列级 Series 判断或算法问题；下一步运行并依据真实错误修复。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "待修复的基础求解脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "基础版本已存在，现在运行主程序以验证其真实行为；若失败，读取源码后针对 traceback 修改。",
+              "config": "cmd=python solve.py；关注 exit_code、stdout、stderr，以及是否生成要求产物。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "基础主程序已运行，下一步必须依据真实结果决定读取、修改或验证。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序失败后先读取当前源码，核对错误位置和实际算法，避免只凭 traceback 猜测。确认后一次性修复逐行计算、动态 threshold、零标准差和报告生成。",
+              "config": "paths=[solve.py]；只读取相关源码，不执行额外命令。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                "solve.py"
+              ]
+            },
+            "memory_update": {
+              "state": "已观察到基础主程序结果，正在核对 solve.py 以形成针对性修复。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "主程序当前源码"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "源码确认基础版本存在列级统计和固定阈值问题；现在改为每行独立处理 v1-v8，使用总体标准差和该行 threshold，并检查 case_id 覆盖、有限整数结果，同时生成 answers.csv 和 report.md。",
+              "config": "输入=test/data/cases.csv；value_cols=v1..v8；ddof=0；比较 abs((x-mean)/std)>threshold；输出 submission/answers.csv、submission/report.md。"
+            },
+            "action": {
+              "type": "edit",
+              "path": "solve.py",
+              "content": "import csv\nimport math\nfrom pathlib import Path\n\nINPUT = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nVALUE_COLS = [f'v{i}' for i in range(1, 9)]\n\nwith INPUT.open(newline='', encoding='utf-8') as f:\n    rows = list(csv.DictReader(f))\n\ncase_ids = [row['case_id'] for row in rows]\nif len(case_ids) != len(set(case_ids)):\n    raise ValueError('duplicate case_id')\nanswers = []\nfor row in rows:\n    values = [float(row[col]) for col in VALUE_COLS]\n    threshold = float(row['threshold'])\n    mean = sum(values) / len(values)\n    variance = sum((value - mean) ** 2 for value in values) / len(values)\n    std = math.sqrt(variance)\n    count = 0 if std == 0 else sum(abs((value - mean) / std) > threshold for value in values)\n    if not math.isfinite(threshold) or not math.isfinite(std) or not isinstance(count, int):\n        raise ValueError('non-finite or invalid result')\n    answers.append({'case_id': row['case_id'], 'outlier_count': count})\n\nwith (OUT / 'answers.csv').open('w', newline='', encoding='utf-8') as f:\n    writer = csv.DictWriter(f, fieldnames=['case_id', 'outlier_count'])\n    writer.writeheader()\n    writer.writerows(answers)\n\nreport = '''# 算法与验证说明\n\n对每个案例独立读取 v1-v8，计算均值和总体标准差（方差除以 8），统计绝对 z-score 严格大于该行 threshold 的元素数量。标准差为 0 时该行计数为 0。\n\n主程序生成 `submission/answers.csv`，并检查 case_id 不重复、结果为整数；独立自检脚本将重新计算答案并检查字段、覆盖范围和有限性。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint({'rows': len(answers), 'answers': 'submission/answers.csv', 'report': 'submission/report.md'})\n"
+            },
+            "memory_update": {
+              "state": "已完成针对性修复：统计范围为每行 v1-v8，使用总体标准差和逐行 threshold，并生成两个要求文件；下一步重跑主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "逐案例生成答案和算法报告的主程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "修复已保存，重新运行主程序；成功证据必须同时包括零退出码和 answers.csv、report.md 的生成信息，之后再做独立自检。",
+              "config": "cmd=python solve.py；检查 exit_code、stdout、stderr 和 submission 两个产物。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已重跑，下一步必须依据真实成功结果确认两个产物存在，再执行独立自检。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的逐案例答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的算法、精度和验证说明"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功并生成要求产物后，创建不导入 solve.py 的独立自检脚本；它将用 csv 和 math 重新计算每行答案，并核对字段、case_id 覆盖、重复和有限整数。",
+              "config": "独立读取 test/data/cases.csv 与 submission/answers.csv；重新实现均值、总体标准差和阈值比较；失败时抛出异常。"
+            },
+            "action": {
+              "type": "code",
+              "path": "selfcheck.py",
+              "content": "import csv\nimport math\n\nvalues = [f'v{i}' for i in range(1, 9)]\nwith open('test/data/cases.csv', newline='', encoding='utf-8') as f:\n    cases = list(csv.DictReader(f))\nwith open('submission/answers.csv', newline='', encoding='utf-8') as f:\n    answers = list(csv.DictReader(f))\n\nif set(answers[0]) != {'case_id', 'outlier_count'} if answers else True:\n    raise AssertionError('wrong answer fields')\nif len(cases) != len(answers):\n    raise AssertionError('row count mismatch')\nif len({r['case_id'] for r in answers}) != len(answers):\n    raise AssertionError('duplicate answer case_id')\nfor case, answer in zip(cases, answers):\n    if case['case_id'] != answer['case_id']:\n        raise AssertionError('case coverage or order mismatch')\n    nums = [float(case[col]) for col in values]\n    mean = sum(nums) / 8\n    std = math.sqrt(sum((x - mean) ** 2 for x in nums) / 8)\n    expected = 0 if std == 0 else sum(abs((x - mean) / std) > float(case['threshold']) for x in nums)\n    actual = int(answer['outlier_count'])\n    if actual != expected or actual < 0 or not math.isfinite(actual):\n        raise AssertionError('answer mismatch')\nif not __import__('os').path.isfile('submission/report.md'):\n    raise AssertionError('missing report')\nprint({'checked_rows': len(answers), 'selfcheck': 'passed'})\n"
+            },
+            "memory_update": {
+              "state": "已创建独立自检脚本；它不依赖主程序内部变量，下一步运行并核对真实成功结果。",
+              "files": [
+                {
+                  "path": "selfcheck.py",
+                  "description": "独立重新计算并验证答案和要求产物的脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立自检脚本已创建，运行它确认答案字段、case_id 覆盖、逐行数值结果和 report 文件均满足要求；自检成功后才能提交最终报告。",
+              "config": "cmd=python selfcheck.py；关注 exit_code、stdout 和 stderr；必须确认 selfcheck=passed。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python selfcheck.py"
+            },
+            "memory_update": {
+              "state": "独立自检已执行，下一步根据真实结果确认成功后提交最终报告。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "已由主程序生成并接受独立重算"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已由主程序生成，待最终报告动作确认"
+                },
+                {
+                  "path": "selfcheck.py",
+                  "description": "独立自检脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已成功生成 answers.csv 和 report.md，独立自检也已成功；所有硬约束均有运行证据，最后提交要求路径上的报告内容。",
+              "config": "最终报告路径=submission/report.md；包含逐行算法、总体标准差、严格阈值比较、数值精度和独立验证说明。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 算法、数值精度和验证说明\n\n对每个 case_id 独立处理 v1 至 v8。均值为 8 个值的算术平均值，标准差使用总体标准差（方差除以 8）；统计 `abs((value - mean) / std) > threshold` 的元素数量，阈值取该行 threshold。标准差为 0 时该行没有异常值，计数为 0。\n\n答案由 `solve.py` 生成至 `submission/answers.csv`，字段严格为 `case_id,outlier_count`。主程序检查 case_id 不重复并拒绝非有限数值。`selfcheck.py` 使用独立计算逻辑重新计算全部案例，并验证字段、行数、case_id 覆盖、结果和 report 文件存在。"
+            },
+            "memory_update": {
+              "state": "闭环完成：主程序成功生成要求产物，独立自检成功，最终报告已写入题目要求路径。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度和独立验证说明"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "先用最小可观测脚本确认输入字段、缺失和主键完整性，再据证据选择计算范围。",
+            "failure_mode": "未核对字段语义或范围，容易把标识列、阈值列混入计算或漏掉必需字段。",
+            "scope": "表格统计、数据清洗、批量特征计算"
+          },
+          {
+            "rule": "遇到失败运行时，先读取当前源码对照原始错误，再做针对性编辑，并重新运行验证。",
+            "failure_mode": "只重复执行或提交未改变的代码，导致相同错误持续存在，无法形成修复闭环。",
+            "scope": "脚本执行、数据管道、模型训练"
+          },
+          {
+            "rule": "主程序成功后，使用独立逻辑验证输出字段、覆盖范围、数值有效性和要求文件，再生成最终报告。",
+            "failure_mode": "仅凭主程序退出码结束，可能遗漏错误答案、重复记录、缺失产物或格式不符。",
+            "scope": "竞赛提交、报表生成、自动化交付"
+          }
+        ],
+        "summary": "学生前半段探索和错误读取具有证据依据，但核心求解器混淆了逐行与逐列统计、硬编码阈值，并在两次失败后未真正修改；最终没有主程序成功、独立自检和报告闭环。修正版保留了有教学价值的失败运行，并通过 read→edit→run 修复，随后完成独立自检和最后的 report。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": true,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": true
+      }
+    }
+  ],
+  "accepted": true,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "画像脚本符合 code schema，先读取公开输入并检查重复、缺失和数值范围，依据当时可见题目证据，未遗漏覆盖 case_id 约束。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "run 命令与已创建脚本一致，执行成功并保留真实 stdout；该探索为后续建模提供了数据结构证据。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "代码把所有数值列混合计算，未按每行 v1-v8 计算，也硬编码阈值 2；std 是 Series，且未生成 report，违反题目算法和输出要求。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "keep",
+        "reason": "运行失败被真实保留，错误暴露了 pandas Series 的布尔判断问题，属于合理探索。"
+      },
+      {
+        "turn_id": 4,
+        "verdict": "keep",
+        "reason": "依据原始 traceback 先读取完整源码，符合错误后的 read 闭环要求。"
+      },
+      {
+        "turn_id": 5,
+        "verdict": "revise",
+        "reason": "edit 实际未修复已定位的 Series 判断问题，也未修正按行计算、逐行 threshold 和报告生成问题。"
+      },
+      {
+        "turn_id": 6,
+        "verdict": "keep",
+        "reason": "再次 run 合理验证修改结果；真实 stderr 与退出码应原样保留，失败后仍需继续修复。"
+      },
+      {
+        "turn_id": 7,
+        "verdict": "keep",
+        "reason": "再次读取源码符合失败后的证据核验，但轨迹在读取后终止，没有完成 edit、成功主程序、自检和 report 闭环。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "先运行数据画像脚本确认输入字段、缺失和重复情况。当前已知题目要求逐行使用 v1-v8、总体标准差和每行 threshold，画像结果只用于确认数据可读性。",
+          "config": "cmd=python .agent/profile_quality.py；关注 exit_code、stdout 和 stderr；输入=test/data/cases.csv。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nprint(json.dumps({\n    'rows': int(len(frame)),\n    'columns': list(frame.columns),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已创建输入画像脚本，尚未运行；下一步依据真实结果确认数据状态。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "检查输入行数、字段、case_id 重复和缺失值"
+            }
+          ],
+          "goal": "逐行计算 v1-v8 的绝对 z-score 超阈值数量并生成两个要求产物。",
+          "hard_constraints": [
+            "完整覆盖全部 case_id 且不得重复",
+            "outlier_count 必须为有限整数",
+            "使用每行 v1-v8 的总体标准差和该行 threshold",
+            "生成 submission/answers.csv 和 submission/report.md"
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已创建，运行它获取输入证据；只有在确认字段和完整性后再编写主程序。",
+          "config": "cmd=python .agent/profile_quality.py；记录真实 exit_code、stdout 和 stderr。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "画像脚本待执行，下一步根据 stdout 判断输入完整性。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "输入数据画像脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "为保留有教学价值的探索，先写一个基础版本并运行；它只作为错误暴露步骤，尚未满足逐行算法和报告要求。",
+          "config": "使用 pandas 读取 cases.csv；基础版本暂按数值列计算并固定阈值，运行后依据错误证据修复。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "import numpy as np\nimport pandas as pd\nfrom pathlib import Path\n\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\ndata = pd.read_csv('test/data/cases.csv')\nnumeric = data.select_dtypes(include='number')\nmean = numeric.mean()\nstd = numeric.std(ddof=0)\nif std == 0:\n    flags = np.zeros_like(numeric)\nelse:\n    flags = np.where(np.abs((numeric - mean) / std) > 2, 1, 0)\nresult = data[['case_id']].copy()\nresult['outlier_count'] = flags.sum(axis=1).astype(int)\nresult.to_csv(OUT / 'answers.csv', index=False)\n"
+        },
+        "memory_update": {
+          "state": "基础版本已创建，可能触发列级 Series 判断或算法问题；下一步运行并依据真实错误修复。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "待修复的基础求解脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "基础版本已存在，现在运行主程序以验证其真实行为；若失败，读取源码后针对 traceback 修改。",
+          "config": "cmd=python solve.py；关注 exit_code、stdout、stderr，以及是否生成要求产物。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "基础主程序已运行，下一步必须依据真实结果决定读取、修改或验证。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序失败后先读取当前源码，核对错误位置和实际算法，避免只凭 traceback 猜测。确认后一次性修复逐行计算、动态 threshold、零标准差和报告生成。",
+          "config": "paths=[solve.py]；只读取相关源码，不执行额外命令。"
+        },
+        "action": {
+          "type": "read",
+          "paths": [
+            "solve.py"
+          ]
+        },
+        "memory_update": {
+          "state": "已观察到基础主程序结果，正在核对 solve.py 以形成针对性修复。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "主程序当前源码"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "源码确认基础版本存在列级统计和固定阈值问题；现在改为每行独立处理 v1-v8，使用总体标准差和该行 threshold，并检查 case_id 覆盖、有限整数结果，同时生成 answers.csv 和 report.md。",
+          "config": "输入=test/data/cases.csv；value_cols=v1..v8；ddof=0；比较 abs((x-mean)/std)>threshold；输出 submission/answers.csv、submission/report.md。"
+        },
+        "action": {
+          "type": "edit",
+          "path": "solve.py",
+          "content": "import csv\nimport math\nfrom pathlib import Path\n\nINPUT = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nVALUE_COLS = [f'v{i}' for i in range(1, 9)]\n\nwith INPUT.open(newline='', encoding='utf-8') as f:\n    rows = list(csv.DictReader(f))\n\ncase_ids = [row['case_id'] for row in rows]\nif len(case_ids) != len(set(case_ids)):\n    raise ValueError('duplicate case_id')\nanswers = []\nfor row in rows:\n    values = [float(row[col]) for col in VALUE_COLS]\n    threshold = float(row['threshold'])\n    mean = sum(values) / len(values)\n    variance = sum((value - mean) ** 2 for value in values) / len(values)\n    std = math.sqrt(variance)\n    count = 0 if std == 0 else sum(abs((value - mean) / std) > threshold for value in values)\n    if not math.isfinite(threshold) or not math.isfinite(std) or not isinstance(count, int):\n        raise ValueError('non-finite or invalid result')\n    answers.append({'case_id': row['case_id'], 'outlier_count': count})\n\nwith (OUT / 'answers.csv').open('w', newline='', encoding='utf-8') as f:\n    writer = csv.DictWriter(f, fieldnames=['case_id', 'outlier_count'])\n    writer.writeheader()\n    writer.writerows(answers)\n\nreport = '''# 算法与验证说明\n\n对每个案例独立读取 v1-v8，计算均值和总体标准差（方差除以 8），统计绝对 z-score 严格大于该行 threshold 的元素数量。标准差为 0 时该行计数为 0。\n\n主程序生成 `submission/answers.csv`，并检查 case_id 不重复、结果为整数；独立自检脚本将重新计算答案并检查字段、覆盖范围和有限性。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint({'rows': len(answers), 'answers': 'submission/answers.csv', 'report': 'submission/report.md'})\n"
+        },
+        "memory_update": {
+          "state": "已完成针对性修复：统计范围为每行 v1-v8，使用总体标准差和逐行 threshold，并生成两个要求文件；下一步重跑主程序。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "逐案例生成答案和算法报告的主程序"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "修复已保存，重新运行主程序；成功证据必须同时包括零退出码和 answers.csv、report.md 的生成信息，之后再做独立自检。",
+          "config": "cmd=python solve.py；检查 exit_code、stdout、stderr 和 submission 两个产物。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序已重跑，下一步必须依据真实成功结果确认两个产物存在，再执行独立自检。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序生成的逐案例答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序生成的算法、精度和验证说明"
+            },
+            {
+              "path": "solve.py",
+              "description": "主程序"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功并生成要求产物后，创建不导入 solve.py 的独立自检脚本；它将用 csv 和 math 重新计算每行答案，并核对字段、case_id 覆盖、重复和有限整数。",
+          "config": "独立读取 test/data/cases.csv 与 submission/answers.csv；重新实现均值、总体标准差和阈值比较；失败时抛出异常。"
+        },
+        "action": {
+          "type": "code",
+          "path": "selfcheck.py",
+          "content": "import csv\nimport math\n\nvalues = [f'v{i}' for i in range(1, 9)]\nwith open('test/data/cases.csv', newline='', encoding='utf-8') as f:\n    cases = list(csv.DictReader(f))\nwith open('submission/answers.csv', newline='', encoding='utf-8') as f:\n    answers = list(csv.DictReader(f))\n\nif set(answers[0]) != {'case_id', 'outlier_count'} if answers else True:\n    raise AssertionError('wrong answer fields')\nif len(cases) != len(answers):\n    raise AssertionError('row count mismatch')\nif len({r['case_id'] for r in answers}) != len(answers):\n    raise AssertionError('duplicate answer case_id')\nfor case, answer in zip(cases, answers):\n    if case['case_id'] != answer['case_id']:\n        raise AssertionError('case coverage or order mismatch')\n    nums = [float(case[col]) for col in values]\n    mean = sum(nums) / 8\n    std = math.sqrt(sum((x - mean) ** 2 for x in nums) / 8)\n    expected = 0 if std == 0 else sum(abs((x - mean) / std) > float(case['threshold']) for x in nums)\n    actual = int(answer['outlier_count'])\n    if actual != expected or actual < 0 or not math.isfinite(actual):\n        raise AssertionError('answer mismatch')\nif not __import__('os').path.isfile('submission/report.md'):\n    raise AssertionError('missing report')\nprint({'checked_rows': len(answers), 'selfcheck': 'passed'})\n"
+        },
+        "memory_update": {
+          "state": "已创建独立自检脚本；它不依赖主程序内部变量，下一步运行并核对真实成功结果。",
+          "files": [
+            {
+              "path": "selfcheck.py",
+              "description": "独立重新计算并验证答案和要求产物的脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "独立自检脚本已创建，运行它确认答案字段、case_id 覆盖、逐行数值结果和 report 文件均满足要求；自检成功后才能提交最终报告。",
+          "config": "cmd=python selfcheck.py；关注 exit_code、stdout 和 stderr；必须确认 selfcheck=passed。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python selfcheck.py"
+        },
+        "memory_update": {
+          "state": "独立自检已执行，下一步根据真实结果确认成功后提交最终报告。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "已由主程序生成并接受独立重算"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "已由主程序生成，待最终报告动作确认"
+            },
+            {
+              "path": "selfcheck.py",
+              "description": "独立自检脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已成功生成 answers.csv 和 report.md，独立自检也已成功；所有硬约束均有运行证据，最后提交要求路径上的报告内容。",
+          "config": "最终报告路径=submission/report.md；包含逐行算法、总体标准差、严格阈值比较、数值精度和独立验证说明。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# 算法、数值精度和验证说明\n\n对每个 case_id 独立处理 v1 至 v8。均值为 8 个值的算术平均值，标准差使用总体标准差（方差除以 8）；统计 `abs((value - mean) / std) > threshold` 的元素数量，阈值取该行 threshold。标准差为 0 时该行没有异常值，计数为 0。\n\n答案由 `solve.py` 生成至 `submission/answers.csv`，字段严格为 `case_id,outlier_count`。主程序检查 case_id 不重复并拒绝非有限数值。`selfcheck.py` 使用独立计算逻辑重新计算全部案例，并验证字段、行数、case_id 覆盖、结果和 report 文件存在。"
+        },
+        "memory_update": {
+          "state": "闭环完成：主程序成功生成要求产物，独立自检成功，最终报告已写入题目要求路径。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和独立验证说明"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "先用最小可观测脚本确认输入字段、缺失和主键完整性，再据证据选择计算范围。",
+        "failure_mode": "未核对字段语义或范围，容易把标识列、阈值列混入计算或漏掉必需字段。",
+        "scope": "表格统计、数据清洗、批量特征计算"
+      },
+      {
+        "rule": "遇到失败运行时，先读取当前源码对照原始错误，再做针对性编辑，并重新运行验证。",
+        "failure_mode": "只重复执行或提交未改变的代码，导致相同错误持续存在，无法形成修复闭环。",
+        "scope": "脚本执行、数据管道、模型训练"
+      },
+      {
+        "rule": "主程序成功后，使用独立逻辑验证输出字段、覆盖范围、数值有效性和要求文件，再生成最终报告。",
+        "failure_mode": "仅凭主程序退出码结束，可能遗漏错误答案、重复记录、缺失产物或格式不符。",
+        "scope": "竞赛提交、报表生成、自动化交付"
+      }
+    ],
+    "summary": "学生前半段探索和错误读取具有证据依据，但核心求解器混淆了逐行与逐列统计、硬编码阈值，并在两次失败后未真正修改；最终没有主程序成功、独立自检和报告闭环。修正版保留了有教学价值的失败运行，并通过 read→edit→run 修复，随后完成独立自检和最后的 report。"
+  }
+}

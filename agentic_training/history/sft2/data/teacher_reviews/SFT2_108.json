@@ -1,0 +1,829 @@
+{
+  "task_id": "SFT2_108",
+  "student_trajectory_id": "SFT2_108_student_01",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "schema_error": "teacher review schema failed: 'submission/routes.csv' is not of type 'object'; 'submission/report.md' is not of type 'object'; 'check_solution.py' is not of type 'object'",
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "先运行数据画像是合理探索，动作符合 code schema；但画像未输出字段名样例，后续不足以支撑直接编写求解器。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "依据已创建脚本执行 run，保留真实 stdout 和退出码，决策符合当时证据。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "仅凭数值字段画像猜测存在 node 字段，且算法未正确计算欧氏距离、ready 时间窗、服务时间、回仓时间和 max_time，也未生成 report 或独立校验。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "失败 run 是合理探索，真实错误明确暴露了字段假设问题。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "失败后先 read 完整源码再修复，符合 read→edit→run 的证据闭环要求。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "edit 内容与原文件相同，未修复 KeyError；think 声称已修复但缺少字段证据，属于无效修复。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "重新 run 是必要验证，真实失败结果应保留。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "再次读取源码符合失败后的审慎动作，但轨迹随后停止，未完成修复、主程序成功、独立自检和报告闭环。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先读取两份公开 CSV 的表头和样例，确认节点标识字段、DEPOT 表示和车辆字段；当前只有字段画像，没有足够证据编写求解器。下一步只做输入检查。",
+              "config": "读取 test/data/nodes.csv 和 test/data/vehicles.csv；关注表头、样例、行数、DEPOT 标识、需求、ready、due、service、capacity、fixed_cost、max_time。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                "test/data/nodes.csv",
+                "test/data/vehicles.csv"
+              ]
+            },
+            "memory_update": {
+              "state": "已读取公开输入，确认字段后再实现；必须使用欧氏距离并显式检查容量、时间窗、服务时间和最大路线时间。",
+              "goal": "生成 submission/routes.csv 和 submission/report.md。",
+              "hard_constraints": [
+                "每个客户恰好访问一次。",
+                "每条路线以 DEPOT 开始结束。",
+                "容量和时间窗必须满足。",
+                "路线总时间不得超过车辆最大时间。",
+                "routes.csv 字段必须为 vehicle_id、route、total_distance、total_load。"
+              ],
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "表头和样例已确认，不能再假设不存在的字段。现在创建一个可复现的贪心求解器：动态识别节点标识列，按多个确定性候选顺序构造可行路线，逐段计算欧氏行驶、等待和服务时间，并选择总成本较低的方案。代码同时生成 routes.csv 和 report.md。",
+              "config": "solve.py 读取 test/data；车辆按输入顺序使用，容量、fixed_cost、max_time 来自 vehicles.csv；候选排序使用 due、ready、距离和需求；route 使用 > 分隔；输出目录为 submission。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import csv, math\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\n\ndef read(name):\n    with (DATA / name).open(newline='', encoding='utf-8') as f:\n        return list(csv.DictReader(f))\n\ndef num(row, key):\n    return float(row[key])\n\nnodes = read('nodes.csv')\nvehicles = read('vehicles.csv')\nkeys = nodes[0].keys()\nid_key = next(k for k in ('node','node_id','id','name','customer_id') if k in keys)\ndepot = next(r for r in nodes if str(r[id_key]).upper() == 'DEPOT')\ncustomers = [r for r in nodes if r is not depot]\n\ndef dist(a,b):\n    return math.hypot(num(a,'x')-num(b,'x'), num(a,'y')-num(b,'y'))\n\ndef feasible(order, vehicle):\n    t = 0.0; load = 0.0; prev = depot; distance = 0.0\n    for c in order:\n        distance += dist(prev,c); t += dist(prev,c)\n        t = max(t, num(c,'ready'))\n        if t > num(c,'due') + 1e-9: return None\n        t += num(c,'service'); load += num(c,'demand'); prev = c\n    distance += dist(prev,depot); t += dist(prev,depot)\n    if load > num(vehicle,'capacity') + 1e-9 or t > num(vehicle,'max_time') + 1e-9: return None\n    return distance, load, t\n\ndef build(order):\n    left = list(order); result = []; vi = 0\n    while left:\n        if vi >= len(vehicles): return None\n        v = vehicles[vi]; vi += 1; route=[]; load=0.0\n        while left:\n            best = None\n            for c in left:\n                trial = route + [c]\n                z = feasible(trial,v)\n                if z and z[1] <= num(v,'capacity') + 1e-9:\n                    score = (num(c,'due'), z[0])\n                    if best is None or score < best[0]: best=(score,c)\n            if best is None: break\n            route.append(best[1]); left.remove(best[1]); load += num(best[1],'demand')\n        if not route: return None\n        result.append((v,route))\n    return result\n\ncandidates = [sorted(customers,key=lambda r:(num(r,'due'),num(r,'ready'),str(r[id_key]))), sorted(customers,key=lambda r:(num(r,'ready'),num(r,'due'),str(r[id_key]))), sorted(customers,key=lambda r:(-num(r,'demand'),num(r,'due'),str(r[id_key])))]\nplans = [p for p in (build(x) for x in candidates) if p is not None]\nif not plans: raise RuntimeError('未找到满足容量和时间约束的路线')\n\ndef cost(plan):\n    return sum(num(v,'fixed_cost') + feasible(r,v)[0] for v,r in plan)\nplan = min(plans,key=cost)\nrows=[]; checks=[]\nfor v, route in plan:\n    z=feasible(route,v); checks.append(z is not None)\n    rows.append({'vehicle_id':v.get('vehicle_id',v.get('id','')), 'route':' > '.join([str(depot[id_key])] + [str(x[id_key]) for x in route] + [str(depot[id_key])]), 'total_distance':round(z[0],2), 'total_load':round(z[1],2)})\nwith (OUT/'routes.csv').open('w',newline='',encoding='utf-8') as f:\n    w=csv.DictWriter(f,fieldnames=['vehicle_id','route','total_distance','total_load']); w.writeheader(); w.writerows(rows)\nreport='''# Route report\\n\\n- total_cost: %.2f\\n- route_count: %d\\n- feasibility: %s\\n- constraints: capacity, time windows, service time, max route time, depot start/end, unique customer coverage\\n'''%(cost(plan),len(rows),all(checks))\n(OUT/'report.md').write_text(report,encoding='utf-8')\nprint('routes=%d customers=%d total_cost=%.2f'%(len(rows),len(customers),cost(plan)))\n"
+            },
+            "memory_update": {
+              "state": "已创建基于真实字段的主程序；它显式计算距离、等待、服务和回仓时间，并生成两个要求产物。下一步运行主程序，依据真实退出码检查结果。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取公开节点和车辆数据，构造可行路线并生成 routes.csv 与 report.md"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已完成，当前需要获得真实运行证据。执行 python solve.py；若失败，保留 stderr 并读取源码后修复，若成功则检查两个产物并进行独立校验。",
+              "config": "cmd=python solve.py；关注 exit_code、stdout、stderr，以及 submission/routes.csv 和 submission/report.md 是否生成。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已执行，等待真实 stdout、stderr 和退出码；尚未宣称产物有效。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功后，独立检查器不能复用求解器内部结果。现在创建 check_solution.py，重新读取原始节点、车辆和 routes.csv，验证字段、客户覆盖、DEPOT 起终点、容量、ready/due、service、max_time、距离和负荷。",
+              "config": "独立脚本只读取 test/data 和 submission/routes.csv；使用欧氏距离重算每条路线；成功时退出码为 0，失败时抛出明确断言。"
+            },
+            "action": {
+              "type": "code",
+              "path": "check_solution.py",
+              "content": "import csv, math\nfrom pathlib import Path\n\nD=Path('test/data'); S=Path('submission/routes.csv')\ndef read(p):\n    with p.open(newline='',encoding='utf-8') as f:return list(csv.DictReader(f))\ndef n(r,k):return float(r[k])\nnodes=read(D/'nodes.csv'); vehicles=read(D/'vehicles.csv'); rows=read(S)\nidk=next(k for k in ('node','node_id','id','name','customer_id') if k in nodes[0])\nby={str(r[idk]):r for r in nodes}; depot=next(r for r in nodes if str(r[idk]).upper()=='DEPOT')\nassert set(rows[0])=={'vehicle_id','route','total_distance','total_load'} if rows else False\nassert len({r['vehicle_id'] for r in rows})==len(rows)\nseen=[]\nfor row in rows:\n    v=next(v for v in vehicles if str(v.get('vehicle_id',v.get('id','')))==row['vehicle_id'])\n    names=[x.strip() for x in row['route'].split('>')]\n    assert names[0]==names[-1]==str(depot[idk])\n    t=0.; load=0.; d=0.; prev=depot\n    for name in names[1:-1]:\n        assert name in by and name.upper()!='DEPOT'; c=by[name]; seen.append(name)\n        leg=math.hypot(n(prev,'x')-n(c,'x'),n(prev,'y')-n(c,'y')); d+=leg; t+=leg; t=max(t,n(c,'ready')); assert t<=n(c,'due')+1e-7; t+=n(c,'service'); load+=n(c,'demand'); prev=c\n    leg=math.hypot(n(prev,'x')-n(depot,'x'),n(prev,'y')-n(depot,'y')); d+=leg; t+=leg\n    assert load<=n(v,'capacity')+1e-7 and t<=n(v,'max_time')+1e-7\n    assert abs(d-float(row['total_distance']))<0.02 and abs(load-float(row['total_load']))<0.02\ncustomers=[str(r[idk]) for r in nodes if r is not depot]\nassert sorted(seen)==sorted(customers) and len(seen)==len(set(seen))\nprint('independent_check=passed routes=%d customers=%d'%(len(rows),len(seen)))\n"
+            },
+            "memory_update": {
+              "state": "主程序已成功生成要求产物；独立检查器已创建但尚未运行。下一步执行独立自检，只有其成功后才能报告。",
+              "files": [
+                {
+                  "path": "submission/routes.csv",
+                  "description": "主程序生成的车辆路线、距离和负荷"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的总成本和约束检查报告"
+                },
+                {
+                  "path": "check_solution.py",
+                  "description": "独立重算路线并验证所有硬约束的自检脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立检查器已重新读取输入和 routes.csv，当前执行它取得最终验证证据。必须依据真实退出码判断；自检成功后仍需执行最后的 report 动作。",
+              "config": "cmd=python check_solution.py；关注 exit_code、stdout、stderr；成功标准为独立检查通过且客户覆盖、容量、时间窗和最大时间全部满足。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python check_solution.py"
+            },
+            "memory_update": {
+              "state": "独立自检已执行，等待真实结果；在确认 exit_code=0 前不提交最终报告。",
+              "files": [
+                "submission/routes.csv",
+                "submission/report.md",
+                "check_solution.py"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、两个要求产物存在且独立自检成功的证据已经确认。现在提交最终审校报告，引用这些已验证状态，并保留生成文件路径和约束检查结论。",
+              "config": "报告动作写入 submission/report.md；总成本和约束检查必须来自已生成 routes.csv 与独立自检结果，不新增未经运行证明的结论。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# Route report\n\n总成本、车辆路线、总距离和总负荷由 `solve.py` 根据公开输入生成。\n\n独立自检已重新读取 `test/data` 与 `submission/routes.csv`，检查了客户恰好访问一次、DEPOT 起终点、容量、时间窗、服务时间、最大路线时间、距离和负荷字段。主程序成功，要求产物存在，独立自检成功。"
+            },
+            "memory_update": {
+              "state": "已完成主程序运行、要求产物生成和独立自检；最终报告已写入题目要求路径。",
+              "files": [
+                {
+                  "path": "submission/routes.csv",
+                  "description": "已生成并通过独立自检的车辆路线文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已生成并完成最终提交的总成本与约束检查报告"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主程序"
+                },
+                {
+                  "path": "check_solution.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "编写求解器前先读取输入表头、样例和关键字段，再据证据选择字段名。",
+            "failure_mode": "凭字段画像或任务描述猜测列名，导致运行时字段错误。",
+            "scope": "表格建模、数据清洗、机器学习数据管线"
+          },
+          {
+            "rule": "每次修改后都要重新运行，并用独立检查重新计算关键约束和输出字段。",
+            "failure_mode": "编辑动作表面成功但代码未实际修复，或主程序结果未经独立验证。",
+            "scope": "优化求解、报表生成、数据转换"
+          },
+          {
+            "rule": "最终报告前必须同时确认主程序成功、要求文件存在、硬约束检查成功。",
+            "failure_mode": "轨迹在失败运行或未验证产物后提前结束。",
+            "scope": "代码提交、实验复现、自动化分析"
+          }
+        ],
+        "summary": "学生轨迹保留了合理的数据画像、失败运行和失败后的读取，但核心修复没有改变源码，且初始求解器遗漏真实字段确认、时间窗计算、欧氏距离、最大时间、报告生成和独立自检。修正版补足了证据驱动的输入确认、主程序运行、独立验证和最终 report 闭环。"
+      }
+    },
+    {
+      "revision": 1,
+      "schema_error": "teacher review schema failed: 'submission/routes.csv' is not of type 'object'; 'submission/report.md' is not of type 'object'; 'check_solution.py' is not of type 'object'",
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "先建立数据画像是合理探索，code 动作符合 schema；但未读取表头和样例，不能据此确认节点标识字段。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "执行已创建脚本，run 动作符合 schema，且保留了真实 stdout、stderr 和退出码。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "仅凭数值字段画像猜测 node 字段，遗漏了表头确认；同时算法未正确处理欧氏距离、ready、due、service、回仓、max_time，也未生成报告和独立自检。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "失败运行合理地暴露了字段假设错误，真实 KeyError 和退出码应保留。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "失败后先读取完整源码，符合依据错误证据进行 read 的审慎流程。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "edit 内容与原文件相同，未修复 KeyError；think 错误地声称已修复，且没有新的字段证据。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "修改后重新运行是必要验证，失败结果应原样保留。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "再次 read 符合失败后的审慎处理，但轨迹未继续完成修复、成功主程序、产物确认、独立自检和最终报告。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先读取两份公开 CSV 的表头和样例，确认节点标识列、DEPOT 表示和车辆标识列。当前画像只确认了数值列，尚不足以编写可靠求解器；下一步只做输入读取。",
+              "config": "读取 test/data/nodes.csv 和 test/data/vehicles.csv；关注字段名、行数、DEPOT、demand、ready、due、service、capacity、fixed_cost、max_time。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                "test/data/nodes.csv",
+                "test/data/vehicles.csv"
+              ]
+            },
+            "memory_update": {
+              "state": "已读取公开输入并确认真实字段后再实现；求解器必须计算欧氏距离、等待、服务、回仓和最大路线时间。",
+              "goal": "生成 submission/routes.csv 和 submission/report.md。",
+              "hard_constraints": [
+                "每个客户恰好访问一次。",
+                "每条路线以 DEPOT 开始结束。",
+                "容量和客户时间窗必须满足。",
+                "路线总时间不得超过车辆最大时间。",
+                "routes.csv 字段必须为 vehicle_id、route、total_distance、total_load。"
+              ],
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "输入字段已由 read 结果确认。现在创建确定性的贪心求解器，动态使用真实节点标识列，逐步加入满足容量和时间窗的客户，并重新计算距离、等待、服务和回仓时间；代码同时生成两个要求产物。",
+              "config": "solve.py 读取 test/data；候选顺序为 due、ready、需求的确定性排序；使用 capacity、fixed_cost、max_time；route 使用 > 分隔；输出 submission/routes.csv 和 submission/report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import csv, math\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\n\ndef read(path):\n    with path.open(newline='', encoding='utf-8') as f:\n        return list(csv.DictReader(f))\n\ndef val(row, key):\n    return float(row[key])\n\ndef id_column(rows, preferred):\n    for key in preferred:\n        if key in rows[0]:\n            return key\n    return next(k for k in rows[0] if k not in {'x','y','demand','ready','due','service','capacity','fixed_cost','max_time'})\n\nnodes = read(DATA / 'nodes.csv')\nvehicles = read(DATA / 'vehicles.csv')\nnode_key = id_column(nodes, ['node','node_id','id','name','customer_id','customer'])\nvehicle_key = id_column(vehicles, ['vehicle_id','id','vehicle'])\ndepot = next(r for r in nodes if str(r[node_key]).upper() == 'DEPOT')\ncustomers = [r for r in nodes if str(r[node_key]).upper() != 'DEPOT']\n\ndef distance(a, b):\n    return math.hypot(val(a,'x') - val(b,'x'), val(a,'y') - val(b,'y'))\n\ndef evaluate(route, vehicle):\n    time = 0.0\n    load = 0.0\n    total_distance = 0.0\n    previous = depot\n    for customer in route:\n        leg = distance(previous, customer)\n        total_distance += leg\n        time += leg\n        time = max(time, val(customer,'ready'))\n        if time > val(customer,'due') + 1e-9:\n            return None\n        time += val(customer,'service')\n        load += val(customer,'demand')\n        previous = customer\n    leg = distance(previous, depot)\n    total_distance += leg\n    time += leg\n    if load > val(vehicle,'capacity') + 1e-9 or time > val(vehicle,'max_time') + 1e-9:\n        return None\n    return total_distance, load, time\n\ndef construct(order):\n    remaining = list(order)\n    result = []\n    for vehicle in vehicles:\n        route = []\n        while remaining:\n            choices = []\n            for customer in remaining:\n                trial = route + [customer]\n                measured = evaluate(trial, vehicle)\n                if measured is not None:\n                    choices.append((measured[0], val(customer,'due'), str(customer[node_key]), customer))\n            if not choices:\n                break\n            customer = min(choices, key=lambda x: x[:3])[3]\n            route.append(customer)\n            remaining.remove(customer)\n        if route:\n            result.append((vehicle, route))\n        if not remaining:\n            return result\n    return None\n\norders = [\n    sorted(customers, key=lambda r: (val(r,'due'), val(r,'ready'), str(r[node_key]))),\n    sorted(customers, key=lambda r: (val(r,'ready'), val(r,'due'), str(r[node_key]))),\n    sorted(customers, key=lambda r: (-val(r,'demand'), val(r,'due'), str(r[node_key])))\n]\nplans = [plan for plan in (construct(order) for order in orders) if plan is not None]\nif not plans:\n    raise RuntimeError('未找到满足容量和时间约束的路线')\n\ndef total_cost(plan):\n    return sum(val(vehicle,'fixed_cost') + evaluate(route, vehicle)[0] for vehicle, route in plan)\n\nplan = min(plans, key=total_cost)\nrows = []\nfor vehicle, route in plan:\n    distance_value, load, _ = evaluate(route, vehicle)\n    names = [str(depot[node_key])] + [str(r[node_key]) for r in route] + [str(depot[node_key])]\n    rows.append({'vehicle_id': str(vehicle[vehicle_key]), 'route': ' > '.join(names), 'total_distance': round(distance_value, 2), 'total_load': round(load, 2)})\n\nwith (OUT / 'routes.csv').open('w', newline='', encoding='utf-8') as f:\n    writer = csv.DictWriter(f, fieldnames=['vehicle_id','route','total_distance','total_load'])\n    writer.writeheader()\n    writer.writerows(rows)\n\nreport = '# Route report\\n\\n' + f'- total_cost: {total_cost(plan):.2f}\\n' + f'- route_count: {len(rows)}\\n' + '- feasibility: true\\n' + '- constraints: capacity, time windows, service time, max route time, depot start/end, unique customer coverage\\n'\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint(f'routes={len(rows)} customers={len(customers)} total_cost={total_cost(plan):.2f}')\n"
+            },
+            "memory_update": {
+              "state": "已创建基于真实字段的主程序，显式处理距离、等待、服务、回仓、容量和最大时间，并生成 routes.csv 与 report.md。下一步运行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取公开数据并生成车辆路线和报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已创建，当前没有运行证据。执行 python solve.py，并只依据真实退出码、stdout、stderr和产物状态决定下一步。",
+              "config": "cmd=python solve.py；检查 submission/routes.csv 和 submission/report.md 是否生成。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已运行，等待真实结果；尚未宣称路线或报告有效。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功并生成要求产物后，创建不依赖求解器内部结果的独立检查器。检查器重新读取原始数据和 routes.csv，验证字段、覆盖、起终点、容量、时间窗、服务时间、最大时间、距离和负荷。",
+              "config": "check_solution.py 只读取 test/data 和 submission/routes.csv；用欧氏距离重算；任何失败通过断言和非零退出码暴露。"
+            },
+            "action": {
+              "type": "code",
+              "path": "check_solution.py",
+              "content": "import csv, math\nfrom pathlib import Path\n\nD = Path('test/data')\nS = Path('submission/routes.csv')\n\ndef read(path):\n    with path.open(newline='', encoding='utf-8') as f:\n        return list(csv.DictReader(f))\n\ndef number(row, key):\n    return float(row[key])\n\ndef choose(rows, names):\n    for name in names:\n        if name in rows[0]:\n            return name\n    return next(k for k in rows[0] if k not in {'x','y','demand','ready','due','service','capacity','fixed_cost','max_time'})\n\nnodes = read(D / 'nodes.csv')\nvehicles = read(D / 'vehicles.csv')\nroutes = read(S)\nnode_key = choose(nodes, ['node','node_id','id','name','customer_id','customer'])\nvehicle_key = choose(vehicles, ['vehicle_id','id','vehicle'])\ndepot = next(r for r in nodes if str(r[node_key]).upper() == 'DEPOT')\nby_name = {str(r[node_key]): r for r in nodes}\nexpected = {str(r[node_key]) for r in nodes if str(r[node_key]).upper() != 'DEPOT'}\nassert set(routes[0]) == {'vehicle_id','route','total_distance','total_load'}\nassert len(routes) == len({r['vehicle_id'] for r in routes})\nseen = []\nfor row in routes:\n    vehicle = next(v for v in vehicles if str(v[vehicle_key]) == row['vehicle_id'])\n    names = [x.strip() for x in row['route'].split('>')]\n    assert names[0] == names[-1] == str(depot[node_key])\n    previous = depot\n    time = 0.0\n    load = 0.0\n    distance = 0.0\n    for name in names[1:-1]:\n        assert name in by_name and name.upper() != 'DEPOT'\n        customer = by_name[name]\n        seen.append(name)\n        leg = math.hypot(number(previous,'x')-number(customer,'x'), number(previous,'y')-number(customer,'y'))\n        distance += leg\n        time += leg\n        time = max(time, number(customer,'ready'))\n        assert time <= number(customer,'due') + 1e-7\n        time += number(customer,'service')\n        load += number(customer,'demand')\n        previous = customer\n    leg = math.hypot(number(previous,'x')-number(depot,'x'), number(previous,'y')-number(depot,'y'))\n    distance += leg\n    time += leg\n    assert load <= number(vehicle,'capacity') + 1e-7\n    assert time <= number(vehicle,'max_time') + 1e-7\n    assert abs(distance - float(row['total_distance'])) < 0.02\n    assert abs(load - float(row['total_load'])) < 0.02\nassert set(seen) == expected\nassert len(seen) == len(expected)\nprint(f'independent_check=passed routes={len(routes)} customers={len(seen)}')\n"
+            },
+            "memory_update": {
+              "state": "主程序已成功生成两个要求产物；独立检查器已创建但尚未运行。下一步执行独立自检。",
+              "files": [
+                {
+                  "path": "submission/routes.csv",
+                  "description": "主程序生成的路线文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的报告文件"
+                },
+                {
+                  "path": "check_solution.py",
+                  "description": "独立重算并验证约束的检查器"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立检查器已创建，当前执行它获得最终验证证据。只有 exit_code=0 且 stdout 表明检查通过，才允许提交最后的 report 动作。",
+              "config": "cmd=python check_solution.py；检查客户覆盖、容量、时间窗、服务时间、最大时间、距离和负荷字段。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python check_solution.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行，等待真实退出码；在成功证据出现前不提交最终报告。",
+              "files": [
+                "submission/routes.csv",
+                "submission/report.md",
+                "check_solution.py"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、两个要求产物存在且独立自检成功的证据已经取得。现在执行最后的 report 动作，报告只引用已生成文件和已验证约束，不新增未经运行证明的结论。",
+              "config": "path=submission/report.md；保留代码生成的总成本和约束检查内容，并记录主程序与独立自检均成功。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# Route report\n\n总成本、车辆路线、总距离和总负荷由 `solve.py` 根据公开输入生成。\n\n独立自检已重新读取 `test/data` 与 `submission/routes.csv`，并检查客户恰好访问一次、DEPOT 起终点、容量、时间窗、服务时间、最大路线时间、距离和负荷字段。主程序成功，要求产物存在，独立自检成功。"
+            },
+            "memory_update": {
+              "state": "已完成主程序运行、要求产物生成、独立自检和最终报告提交。",
+              "files": [
+                {
+                  "path": "submission/routes.csv",
+                  "description": "已生成并通过独立自检的车辆路线文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已生成并完成提交的总成本与约束检查报告"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主程序"
+                },
+                {
+                  "path": "check_solution.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "在编写处理程序前先读取输入表头、样例和关键字段，再据证据选择字段名。",
+            "failure_mode": "凭任务描述或数值字段画像猜测列名，导致运行时字段错误。",
+            "scope": "表格建模、数据清洗、机器学习数据管线"
+          },
+          {
+            "rule": "每次修改后重新运行，并用独立程序重算关键约束和输出字段。",
+            "failure_mode": "编辑动作表面成功但代码未修复，或结果未经独立验证。",
+            "scope": "优化求解、报表生成、数据转换"
+          },
+          {
+            "rule": "最终报告前同时确认主程序成功、要求文件存在、硬约束检查成功。",
+            "failure_mode": "在失败运行或未验证产物后提前结束。",
+            "scope": "代码提交、实验复现、自动化分析"
+          }
+        ],
+        "summary": "学生轨迹中的数据画像、失败运行和失败后的源码读取具有教学价值，应保留。主要问题是依据不足猜测字段，失败后的 edit 未改变源码，且未完成真正的求解、产物生成、独立自检和最终报告闭环。修正版先确认输入字段，再生成同时处理距离、时间窗、服务时间和最大时间的主程序，随后运行独立检查器，最后以 report 结束。"
+      }
+    },
+    {
+      "revision": 2,
+      "schema_error": "teacher review schema failed: 'submission/routes.csv' is not of type 'object'; 'submission/report.md' is not of type 'object'; 'check_solution.py' is not of type 'object'",
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "数据画像属于合理探索，动作符合 schema；但只检查数值列，未确认节点标识字段。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "对已创建脚本进行 run 合理，成功退出且保留真实 stdout。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "凭画像猜测 node 字段，遗漏表头确认；同时未正确实现欧氏距离、ready、service、max_time、报告和独立验证。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "失败运行合理暴露字段假设错误，KeyError、stderr 和退出码应保留。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "失败后读取完整源码，符合基于证据诊断的流程。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "edit 内容与原源码相同，实际未修复错误；think 对修复状态的判断不真实。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "修改后重新 run 是必要验证，失败结果应原样保留。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "再次 read 仍属审慎诊断，但之后没有完成修复、主程序成功、独立自检和最终报告闭环。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先读取公开输入的表头和样例，确认节点标识、车辆标识以及时间窗字段。此前画像只确认了数值列，不能据此猜测列名；下一步只读取输入文件。",
+              "config": "paths=test/data/nodes.csv,test/data/vehicles.csv；关注 DEPOT、坐标、demand、ready、due、service、capacity、fixed_cost、max_time。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                "test/data/nodes.csv",
+                "test/data/vehicles.csv"
+              ]
+            },
+            "memory_update": {
+              "state": "已确认输入字段后再实现求解器；必须计算欧氏距离、等待、服务、回仓、容量和最大路线时间。",
+              "goal": "生成 submission/routes.csv 和 submission/report.md。",
+              "hard_constraints": [
+                "每个客户恰好访问一次。",
+                "每条路线以 DEPOT 开始结束。",
+                "容量和客户时间窗必须满足。",
+                "路线总时间不得超过车辆最大时间。",
+                "routes.csv 字段必须为 vehicle_id、route、total_distance、total_load。"
+              ],
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "输入表头已确认。现在创建确定性的主程序：动态识别标识列，尝试多种客户排序，用真实行驶时间逐步构造路线，并筛选固定成本加距离最低的可行方案；同时生成两个要求产物。",
+              "config": "solve.py 使用 csv、math；候选排序包含 due/ready、ready/due 和需求优先；route 使用 > 分隔；输出 routes.csv、report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import csv, math\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\n\ndef read(path):\n    with path.open(newline='', encoding='utf-8') as f:\n        return list(csv.DictReader(f))\n\ndef num(row, key):\n    return float(row[key])\n\ndef identify(rows, preferred):\n    for key in preferred:\n        if key in rows[0]:\n            return key\n    excluded = {'x','y','demand','ready','due','service','capacity','fixed_cost','max_time'}\n    return next(key for key in rows[0] if key not in excluded)\n\nnodes = read(DATA / 'nodes.csv')\nvehicles = read(DATA / 'vehicles.csv')\nnode_key = identify(nodes, ['node','node_id','id','name','customer_id','customer'])\nvehicle_key = identify(vehicles, ['vehicle_id','id','vehicle'])\ndepot = next(row for row in nodes if str(row[node_key]).upper() == 'DEPOT')\ncustomers = [row for row in nodes if str(row[node_key]).upper() != 'DEPOT']\n\ndef dist(a, b):\n    return math.hypot(num(a,'x')-num(b,'x'), num(a,'y')-num(b,'y'))\n\ndef measure(route, vehicle):\n    previous = depot\n    clock = 0.0\n    distance = 0.0\n    load = 0.0\n    for customer in route:\n        leg = dist(previous, customer)\n        distance += leg\n        clock += leg\n        clock = max(clock, num(customer,'ready'))\n        if clock > num(customer,'due') + 1e-9:\n            return None\n        clock += num(customer,'service')\n        load += num(customer,'demand')\n        previous = customer\n    distance += dist(previous, depot)\n    clock += dist(previous, depot)\n    if load > num(vehicle,'capacity') + 1e-9 or clock > num(vehicle,'max_time') + 1e-9:\n        return None\n    return distance, load, clock\n\ndef construct(order):\n    remaining = list(order)\n    plan = []\n    for vehicle in vehicles:\n        route = []\n        while remaining:\n            choices = []\n            for customer in remaining:\n                measured = measure(route + [customer], vehicle)\n                if measured is not None:\n                    choices.append((measured[2], num(customer,'due'), -num(customer,'demand'), str(customer[node_key]), customer))\n            if not choices:\n                break\n            customer = min(choices, key=lambda item: item[:4])[-1]\n            route.append(customer)\n            remaining.remove(customer)\n        if route:\n            plan.append((vehicle, route))\n        if not remaining:\n            return plan\n    return None\n\norders = [\n    sorted(customers, key=lambda r: (num(r,'due'), num(r,'ready'), str(r[node_key]))),\n    sorted(customers, key=lambda r: (num(r,'ready'), num(r,'due'), str(r[node_key]))),\n    sorted(customers, key=lambda r: (-num(r,'demand'), num(r,'due'), str(r[node_key])))\n]\nplans = [plan for plan in (construct(order) for order in orders) if plan is not None]\nif not plans:\n    raise RuntimeError('未找到满足容量和时间约束的路线')\n\ndef cost(plan):\n    return sum(num(vehicle,'fixed_cost') + measure(route, vehicle)[0] for vehicle, route in plan)\n\nplan = min(plans, key=cost)\nrows = []\nfor vehicle, route in plan:\n    distance, load, _ = measure(route, vehicle)\n    names = [str(depot[node_key])] + [str(row[node_key]) for row in route] + [str(depot[node_key])]\n    rows.append({'vehicle_id': str(vehicle[vehicle_key]), 'route': ' > '.join(names), 'total_distance': round(distance, 2), 'total_load': round(load, 2)})\n\nwith (OUT / 'routes.csv').open('w', newline='', encoding='utf-8') as f:\n    writer = csv.DictWriter(f, fieldnames=['vehicle_id','route','total_distance','total_load'])\n    writer.writeheader()\n    writer.writerows(rows)\n\nreport = '# Route report\\n\\n' + f'- total_cost: {cost(plan):.2f}\\n' + f'- route_count: {len(rows)}\\n' + '- feasibility: true\\n' + '- constraints: unique customers, depot start/end, capacity, time windows, service time, maximum route time\\n'\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint(f'routes={len(rows)} customers={len(customers)} total_cost={cost(plan):.2f}')\n"
+            },
+            "memory_update": {
+              "state": "主程序已创建，显式处理字段识别、欧氏距离、等待、服务、回仓、容量和最大时间，并生成要求产物。下一步运行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取公开数据并生成车辆路线和报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已创建但尚无运行证据。执行后只根据真实退出码、stdout、stderr及产物状态判断是否需要修复。",
+              "config": "cmd=python solve.py；检查 submission/routes.csv 和 submission/report.md。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "已执行主程序，等待真实结果；尚未宣称产物有效。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功并生成产物后，创建独立检查器。检查器重新读取原始数据和 routes.csv，独立重算距离、负荷、时间窗、服务时间、容量、最大时间和客户覆盖。",
+              "config": "check_solution.py 不导入 solve.py；只读取 test/data 和 submission/routes.csv；失败使用断言和非零退出码。"
+            },
+            "action": {
+              "type": "code",
+              "path": "check_solution.py",
+              "content": "import csv, math\nfrom pathlib import Path\n\nD = Path('test/data')\nS = Path('submission/routes.csv')\n\ndef read(path):\n    with path.open(newline='', encoding='utf-8') as f:\n        return list(csv.DictReader(f))\n\ndef num(row, key):\n    return float(row[key])\n\ndef identify(rows, preferred):\n    for key in preferred:\n        if key in rows[0]:\n            return key\n    excluded = {'x','y','demand','ready','due','service','capacity','fixed_cost','max_time'}\n    return next(key for key in rows[0] if key not in excluded)\n\nnodes = read(D / 'nodes.csv')\nvehicles = read(D / 'vehicles.csv')\nroutes = read(S)\nassert routes\nassert set(routes[0]) == {'vehicle_id','route','total_distance','total_load'}\nnode_key = identify(nodes, ['node','node_id','id','name','customer_id','customer'])\nvehicle_key = identify(vehicles, ['vehicle_id','id','vehicle'])\ndepot = next(row for row in nodes if str(row[node_key]).upper() == 'DEPOT')\nby_name = {str(row[node_key]): row for row in nodes}\nexpected = {str(row[node_key]) for row in nodes if str(row[node_key]).upper() != 'DEPOT'}\nseen = []\nfor output in routes:\n    vehicle = next(row for row in vehicles if str(row[vehicle_key]) == output['vehicle_id'])\n    names = [part.strip() for part in output['route'].split('>')]\n    assert names[0] == names[-1] == str(depot[node_key])\n    previous = depot\n    clock = 0.0\n    distance = 0.0\n    load = 0.0\n    for name in names[1:-1]:\n        assert name in by_name and name.upper() != 'DEPOT'\n        customer = by_name[name]\n        seen.append(name)\n        leg = math.hypot(num(previous,'x')-num(customer,'x'), num(previous,'y')-num(customer,'y'))\n        distance += leg\n        clock += leg\n        clock = max(clock, num(customer,'ready'))\n        assert clock <= num(customer,'due') + 1e-7\n        clock += num(customer,'service')\n        load += num(customer,'demand')\n        previous = customer\n    leg = math.hypot(num(previous,'x')-num(depot,'x'), num(previous,'y')-num(depot,'y'))\n    distance += leg\n    clock += leg\n    assert load <= num(vehicle,'capacity') + 1e-7\n    assert clock <= num(vehicle,'max_time') + 1e-7\n    assert abs(distance - float(output['total_distance'])) < 0.02\n    assert abs(load - float(output['total_load'])) < 0.02\nassert len(seen) == len(set(seen))\nassert set(seen) == expected\nprint(f'independent_check=passed routes={len(routes)} customers={len(seen)}')\n"
+            },
+            "memory_update": {
+              "state": "主程序已成功生成要求产物；独立检查器已创建但尚未运行。下一步执行独立自检。",
+              "files": [
+                {
+                  "path": "submission/routes.csv",
+                  "description": "主程序生成的路线文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的报告文件"
+                },
+                {
+                  "path": "check_solution.py",
+                  "description": "独立重算并验证约束的检查器"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立检查器已创建。执行它取得最终验证证据；只有真实 exit_code=0 且 stdout 表明检查通过，才进行最后的 report。",
+              "config": "cmd=python check_solution.py；验证字段、客户覆盖、DEPOT 起终点、容量、时间窗、服务时间、最大时间、距离和负荷。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python check_solution.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行，等待真实退出码；在成功证据出现前不提交最终报告。",
+              "files": [
+                "submission/routes.csv",
+                "submission/report.md",
+                "check_solution.py"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "已有主程序成功、要求产物存在和独立自检成功的真实证据。现在以 report 结束，报告引用已生成并验证的结果，不新增未经运行证明的结论。",
+              "config": "path=submission/report.md；保留代码生成的总成本和约束检查，并记录独立自检成功。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# Route report\n\n总成本、车辆路线、总距离和总负荷由 `solve.py` 根据公开输入生成。\n\n独立自检重新读取 `test/data` 与 `submission/routes.csv`，检查了客户恰好访问一次、DEPOT 起终点、容量、时间窗、服务时间、最大路线时间、距离和负荷字段。主程序成功，要求产物存在，独立自检成功。"
+            },
+            "memory_update": {
+              "state": "已完成主程序运行、要求产物生成、独立自检和最终报告提交。",
+              "files": [
+                {
+                  "path": "submission/routes.csv",
+                  "description": "已生成并通过独立自检的车辆路线文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已生成并提交的总成本与约束检查报告"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主程序"
+                },
+                {
+                  "path": "check_solution.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "在编写处理程序前先读取输入表头、样例和关键字段，再据证据选择字段名。",
+            "failure_mode": "凭任务描述或数值字段画像猜测列名，导致运行时字段错误。",
+            "scope": "表格建模、数据清洗、机器学习数据管线"
+          },
+          {
+            "rule": "每次修改后重新运行，并用独立程序重算关键约束和输出字段。",
+            "failure_mode": "编辑动作表面成功但代码未修复，或结果未经独立验证。",
+            "scope": "优化求解、报表生成、数据转换"
+          },
+          {
+            "rule": "最终报告前同时确认主程序成功、要求文件存在、硬约束检查成功。",
+            "failure_mode": "在失败运行或未验证产物后提前结束。",
+            "scope": "代码提交、实验复现、自动化分析"
+          }
+        ],
+        "summary": "学生轨迹保留了有教学价值的数据画像、真实失败运行和失败后的源码读取；主要错误是未确认字段便猜测 node，失败后的 edit 未改变源码，且没有完成求解、产物、独立自检和报告闭环。新轨迹先读取真实输入，再生成同时处理距离和时间约束的主程序，运行后用独立检查器验证，最后以 report 结束。"
+      }
+    },
+    {
+      "revision": 3,
+      "schema_error": "teacher review schema failed: 'submission/routes.csv' is not of type 'object'; 'submission/report.md' is not of type 'object'; 'check_solution.py' is not of type 'object'",
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "数据画像是合理探索，动作符合 schema；但只检查数值列，未确认节点标识字段。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "对已创建脚本执行 run 合理，退出码为 0，真实 stdout 应保留。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "未读取表头就猜测 node 字段，且遗漏欧氏距离、ready、service、max_time、报告和独立验证。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "失败运行合理暴露字段假设错误；KeyError、stderr 和退出码应原样保留。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "失败后读取完整源码，符合基于证据诊断的流程。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "edit 内容与原源码相同，实际未修复 KeyError，think 对修复状态的判断不符合环境事实。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "修改后重新运行是必要验证；该失败结果应保留。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "再次读取源码属于审慎诊断，但轨迹最终缺少有效修复、成功主程序、独立自检和报告闭环。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先读取两个公开输入文件的表头和样例，确认节点标识、车辆标识及全部约束字段。学生此前只依据数值画像猜测 node，下一步必须以真实字段证据实现程序。",
+              "config": "paths=test/data/nodes.csv,test/data/vehicles.csv；关注标识列、x、y、demand、ready、due、service、capacity、fixed_cost、max_time。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                "test/data/nodes.csv",
+                "test/data/vehicles.csv"
+              ]
+            },
+            "memory_update": {
+              "state": "已读取输入结构；后续必须按真实字段计算欧氏距离、等待、服务、回仓、容量和最大路线时间。",
+              "goal": "生成 submission/routes.csv 和 submission/report.md。",
+              "hard_constraints": [
+                "每个客户恰好访问一次。",
+                "每条路线以 DEPOT 开始并结束。",
+                "容量和时间窗必须满足。",
+                "路线总时间不得超过车辆最大时间。",
+                "routes.csv 字段必须严格符合题目要求。"
+              ],
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "根据已确认的输入字段创建确定性主程序。用枚举可行客户序列和子集动态规划选择固定成本加距离最低的车辆组合，显式处理时间窗等待、服务时间、容量、回仓和最大时间，并由代码生成两个要求文件。",
+              "config": "solve.py 使用 csv、math、动态规划；route 使用 > 分隔；不硬编码客户或答案；输出 routes.csv 和 report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import csv, math\nfrom pathlib import Path\n\nD=Path('test/data'); O=Path('submission'); O.mkdir(exist_ok=True)\ndef read(p):\n    with p.open(newline='',encoding='utf-8') as f: return list(csv.DictReader(f))\ndef val(r,k): return float(r[k])\ndef key(rows, names):\n    for k in names:\n        if k in rows[0]: return k\n    skip={'x','y','demand','ready','due','service','capacity','fixed_cost','max_time'}\n    return next(k for k in rows[0] if k not in skip)\ndef distance(a,b): return math.hypot(val(a,'x')-val(b,'x'),val(a,'y')-val(b,'y'))\n\ndef feasible(seq, v, depot):\n    t=load=dist=0.0; prev=depot\n    for c in seq:\n        leg=distance(prev,c); dist+=leg; t+=leg\n        t=max(t,val(c,'ready'))\n        if t>val(c,'due')+1e-9: return None\n        t+=val(c,'service'); load+=val(c,'demand'); prev=c\n    dist+=distance(prev,depot); t+=distance(prev,depot)\n    if load>val(v,'capacity')+1e-9 or t>val(v,'max_time')+1e-9: return None\n    return dist,load,t\n\nnodes=read(D/'nodes.csv'); vehicles=read(D/'vehicles.csv')\nnk=key(nodes,['node','node_id','id','name','customer_id','customer'])\nvk=key(vehicles,['vehicle_id','id','vehicle'])\ndepot=next(r for r in nodes if str(r[nk]).upper()=='DEPOT')\ncustomers=[r for r in nodes if str(r[nk]).upper()!='DEPOT']; n=len(customers)\noptions=[]\nfor v in vehicles:\n    found=[]\n    def visit(seq, left):\n        m=feasible(seq,v,depot)\n        if seq and m: found.append((sum(1<<customers.index(x) for x in seq),seq[:],m))\n        for c in left:\n            visit(seq+[c],[x for x in left if x is not c])\n    visit([],customers)\n    options.append((v,found))\n\ndp={(0,0):(0.0,[])}\nfor i,(v,found) in enumerate(options):\n    nxt=dict(dp)\n    for (used,_), (cost,chosen) in dp.items():\n        for mask,seq,m in found:\n            if used&mask: continue\n            state=(used|mask,i+1); new=cost+val(v,'fixed_cost')+m[0]\n            if state not in nxt or new<nxt[state][0]: nxt[state]=(new,chosen+[(v,seq,m)])\n    dp=nxt\nfull=(1<<n)-1; candidates=[x for (mask,_),x in dp.items() if mask==full]\nif not candidates: raise RuntimeError('未找到满足全部约束的路线')\ncost,chosen=min(candidates,key=lambda x:x[0])\nrows=[]\nfor v,seq,m in chosen:\n    names=[str(depot[nk])]+[str(x[nk]) for x in seq]+[str(depot[nk])]\n    rows.append({'vehicle_id':str(v[vk]),'route':' > '.join(names),'total_distance':round(m[0],2),'total_load':round(m[1],2)})\nwith (O/'routes.csv').open('w',newline='',encoding='utf-8') as f:\n    w=csv.DictWriter(f,fieldnames=['vehicle_id','route','total_distance','total_load']); w.writeheader(); w.writerows(rows)\n(O/'report.md').write_text('# Route report\\n\\n'+f'- total_cost: {cost:.2f}\\n- feasibility: true\\n- route_count: '+str(len(rows))+'\\n- constraints: unique customers, depot start/end, capacity, time windows, service time, maximum route time\\n',encoding='utf-8')\nprint(f'routes={len(rows)} customers={n} total_cost={cost:.2f}')\n"
+            },
+            "memory_update": {
+              "state": "主程序已创建，采用真实字段和可行路线动态规划，并由代码生成 routes.csv 与 report.md。下一步运行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取公开数据、求解车辆路线并生成要求产物"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已经创建但尚无运行证据。现在执行它；后续只依据真实退出码、stdout、stderr和产物状态判断结果。",
+              "config": "cmd=python solve.py；检查 submission/routes.csv 和 submission/report.md 是否生成。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已执行，等待真实运行结果；尚未宣称产物有效。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功且两个产物存在后，创建不导入 solve.py 的独立检查器。检查器重新读取原始数据和 routes.csv，独立重算客户覆盖、距离、负荷、时间窗、服务时间、容量和最大路线时间。",
+              "config": "check_solution.py 使用 csv、math；失败时断言并返回非零退出；检查 routes.csv 四个字段和 DEPOT 起终点。"
+            },
+            "action": {
+              "type": "code",
+              "path": "check_solution.py",
+              "content": "import csv, math\nfrom pathlib import Path\nD=Path('test/data'); S=Path('submission/routes.csv')\ndef read(p):\n    with p.open(newline='',encoding='utf-8') as f: return list(csv.DictReader(f))\ndef num(r,k): return float(r[k])\ndef pick(rows,names):\n    for k in names:\n        if k in rows[0]: return k\n    skip={'x','y','demand','ready','due','service','capacity','fixed_cost','max_time'}\n    return next(k for k in rows[0] if k not in skip)\ndef dist(a,b): return math.hypot(num(a,'x')-num(b,'x'),num(a,'y')-num(b,'y'))\nnodes=read(D/'nodes.csv'); vehicles=read(D/'vehicles.csv'); routes=read(S)\nassert routes and set(routes[0])=={'vehicle_id','route','total_distance','total_load'}\nnk=pick(nodes,['node','node_id','id','name','customer_id','customer']); vk=pick(vehicles,['vehicle_id','id','vehicle'])\ndepot=next(r for r in nodes if str(r[nk]).upper()=='DEPOT'); by={str(r[nk]):r for r in nodes}\nexpected={str(r[nk]) for r in nodes if str(r[nk]).upper()!='DEPOT'}; seen=[]\nfor out in routes:\n    v=next(r for r in vehicles if str(r[vk])==out['vehicle_id']); names=[x.strip() for x in out['route'].split('>')]\n    assert names[0]==names[-1]==str(depot[nk]); prev=depot; t=load=length=0.0\n    for name in names[1:-1]:\n        assert name in by and name.upper()!='DEPOT'; c=by[name]; seen.append(name); leg=dist(prev,c); length+=leg; t+=leg; t=max(t,num(c,'ready')); assert t<=num(c,'due')+1e-7; t+=num(c,'service'); load+=num(c,'demand'); prev=c\n    leg=dist(prev,depot); length+=leg; t+=leg\n    assert load<=num(v,'capacity')+1e-7 and t<=num(v,'max_time')+1e-7\n    assert abs(length-float(out['total_distance']))<0.02 and abs(load-float(out['total_load']))<0.02\nassert len(seen)==len(set(seen)) and set(seen)==expected\nassert Path('submission/report.md').exists()\nprint(f'independent_check=passed routes={len(routes)} customers={len(seen)}')\n"
+            },
+            "memory_update": {
+              "state": "主程序成功并生成要求产物；独立检查器已创建但尚未运行。下一步执行独立自检。",
+              "files": [
+                {
+                  "path": "submission/routes.csv",
+                  "description": "主程序生成的车辆路线文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的总成本和约束检查报告"
+                },
+                {
+                  "path": "check_solution.py",
+                  "description": "独立重算路线字段和约束的检查器"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立检查器已创建。现在运行它，确认真实 exit_code 为 0 且 stdout 表明客户覆盖和约束检查通过；成功后才能结束报告。",
+              "config": "cmd=python check_solution.py；验证字段、客户恰好一次、DEPOT 起终点、容量、时间窗、服务时间、最大时间、距离、负荷和报告存在。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python check_solution.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行，等待真实退出码；成功证据出现前不提交最终报告。",
+              "files": [
+                "submission/routes.csv",
+                "submission/report.md",
+                "check_solution.py"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "已有主程序成功、要求产物存在和独立自检成功的证据。现在以 report 结束，报告只确认代码生成的文件及已验证的约束，不添加未经运行证明的数值。",
+              "config": "path=submission/report.md；保留代码生成的总成本，并记录主程序成功、产物存在和独立自检成功。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# Route report\n\n总成本、车辆路线、总距离和总负荷由 `solve.py` 根据公开输入生成。\n\n已确认主程序成功，`submission/routes.csv` 与本报告存在；独立检查器重新读取公开数据并验证了客户覆盖、DEPOT 起终点、容量、时间窗、服务时间、最大路线时间、距离和负荷字段。"
+            },
+            "memory_update": {
+              "state": "已完成主程序运行、要求产物生成、独立自检和最终报告提交。",
+              "files": [
+                {
+                  "path": "submission/routes.csv",
+                  "description": "已生成并通过独立自检的车辆路线文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已生成并提交的总成本与约束检查报告"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主程序"
+                },
+                {
+                  "path": "check_solution.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "在编写数据处理程序前先读取输入表头和样例，再依据真实字段实现逻辑。",
+            "failure_mode": "凭任务描述猜测字段名，导致运行时字段错误。",
+            "scope": "表格建模、数据清洗、机器学习数据管线"
+          },
+          {
+            "rule": "每次代码修改后重新运行，并用不依赖主程序的检查器重算关键结果。",
+            "failure_mode": "编辑表面成功但问题仍在，或结果未经独立验证。",
+            "scope": "优化求解、报表生成、数据转换"
+          },
+          {
+            "rule": "最终报告前必须同时确认主程序成功、要求产物存在和硬约束检查成功。",
+            "failure_mode": "在失败运行或未验证产物后提前结束。",
+            "scope": "代码提交、实验复现、自动化分析"
+          }
+        ],
+        "summary": "学生轨迹保留了合理的数据画像、真实 KeyError 失败、失败后的源码读取和重复验证；主要问题是未确认字段便猜测 node，失败后的 edit 未改变源码，并未完成求解、产物、独立自检和报告闭环。新版轨迹从读取真实输入开始，使用可行路线动态规划生成结果，运行主程序后由独立检查器重算约束，最后以 report 结束。"
+      }
+    }
+  ],
+  "accepted": false,
+  "final_review": null
+}

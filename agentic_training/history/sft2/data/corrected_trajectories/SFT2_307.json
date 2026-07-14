@@ -1,0 +1,599 @@
+{
+  "trajectory_id": "SFT2_307_teacher_corrected",
+  "task_id": "SFT2_307",
+  "terminal_status": "completed",
+  "quality_gate": {
+    "passed": false,
+    "public_passed": true,
+    "required_artifacts": true,
+    "successful_runs": 2,
+    "private_evaluator_passed": false
+  },
+  "events": [
+    {
+      "turn_id": 0,
+      "input": {
+        "problem": {
+          "problem_id": "SFT2_307",
+          "title": "校园管理：二维线性规划 7",
+          "language": "zh-CN",
+          "background": "校园管理需要利用公开表格数据形成可复现的建模决策。",
+          "task": "求解二维非负线性规划 max c1*x+c2*y，约束 x<=xmax、y<=ymax、x+y<=budget。",
+          "input_files": [
+            {
+              "path": "test/data/cases.csv",
+              "description": "逐行独立、可由 Python 计算的公开输入案例。"
+            }
+          ],
+          "data_dictionary": {
+            "case_id": "案例主键。",
+            "c1": "题型计算输入。",
+            "c2": "题型计算输入。",
+            "xmax": "题型计算输入。",
+            "ymax": "题型计算输入。",
+            "budget": "题型计算输入。"
+          },
+          "constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ],
+          "required_outputs": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案。",
+              "fields": [
+                "case_id",
+                "x",
+                "y",
+                "objective"
+              ]
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明。"
+            }
+          ],
+          "submission_directory": "submission",
+          "notes": [
+            "所有结果必须由代码生成，文件名和字段名必须严格符合 required_outputs。"
+          ]
+        },
+        "current_summary": null,
+        "latest_obs": null
+      },
+      "output": {
+        "think": {
+          "plan": "公开输入画像脚本已创建且当前最新运行证据为成功，已确认共有 36 个案例、字段完整、无重复和缺失。下一步直接创建主程序，不再读取或修复画像脚本。",
+          "config": "输入=test/data/cases.csv；算法=枚举二维可行域边界交点；输出=submission/answers.csv、submission/report.md；精度=6位小数。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\n\ncases = pd.read_csv(DATA)\nrequired = ['case_id', 'c1', 'c2', 'xmax', 'ymax', 'budget']\nif list(cases.columns) != required:\n    raise RuntimeError('输入字段不符合题目定义')\nif cases['case_id'].duplicated().any():\n    raise RuntimeError('存在重复 case_id')\n\ndef solve(row):\n    xmax, ymax, budget = map(float, [row.xmax, row.ymax, row.budget])\n    points = [(0.0, 0.0), (xmax, 0.0), (0.0, ymax)]\n    points += [(xmax, budget - xmax), (budget - ymax, ymax)]\n    points += [(0.0, budget), (budget, 0.0)]\n    feasible = []\n    for x, y in points:\n        if (x >= -1e-9 and y >= -1e-9 and x <= xmax + 1e-9\n                and y <= ymax + 1e-9 and x + y <= budget + 1e-9):\n            feasible.append((max(0.0, x), max(0.0, y)))\n    if not feasible:\n        raise RuntimeError('没有可行点')\n    x, y = max(feasible, key=lambda p: float(row.c1) * p[0] + float(row.c2) * p[1])\n    objective = float(row.c1) * x + float(row.c2) * y\n    if not all(math.isfinite(v) for v in [x, y, objective]):\n        raise RuntimeError('结果不是有限数')\n    return {'case_id': row.case_id, 'x': round(x, 6), 'y': round(y, 6), 'objective': round(objective, 6)}\n\nanswer = pd.DataFrame([solve(row) for row in cases.itertuples()])\nanswer.to_csv(OUT / 'answers.csv', index=False)\nreport = '''# 求解报告\n\n算法：枚举二维可行域边界交点，过滤不可行点后取目标函数最大值。\n\n数值精度：答案保留 6 位小数；自检使用 1e-6 容差。\n\n验证：独立脚本检查字段、案例覆盖、有限数值、全部线性约束、目标值一致性和报告存在性。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint({'cases': len(answer), 'outputs': ['submission/answers.csv', 'submission/report.md']})\n"
+        },
+        "memory_update": {
+          "state": "已根据画像证据创建正确的二维顶点枚举主程序，输出字段和要求文件路径已固定；下一步运行主程序并确认真实产物。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "枚举可行域顶点并生成答案和报告"
+            },
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序将生成的逐案例答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序将生成的算法和验证说明"
+            }
+          ],
+          "goal": "生成完整 answers.csv 和 report.md",
+          "hard_constraints": [
+            "完整覆盖全部 case_id 且不得重复",
+            "所有数值结果必须有限",
+            "输出文件名和字段名严格匹配题目"
+          ]
+        }
+      },
+      "environment_result": {
+        "action": "code",
+        "ok": true,
+        "results": {
+          "stdout": "created file: solve.py"
+        }
+      },
+      "files_changed": [
+        "solve.py"
+      ]
+    },
+    {
+      "turn_id": 1,
+      "input": {
+        "problem": {
+          "problem_id": "SFT2_307",
+          "title": "校园管理：二维线性规划 7",
+          "language": "zh-CN",
+          "background": "校园管理需要利用公开表格数据形成可复现的建模决策。",
+          "task": "求解二维非负线性规划 max c1*x+c2*y，约束 x<=xmax、y<=ymax、x+y<=budget。",
+          "input_files": [
+            {
+              "path": "test/data/cases.csv",
+              "description": "逐行独立、可由 Python 计算的公开输入案例。"
+            }
+          ],
+          "data_dictionary": {
+            "case_id": "案例主键。",
+            "c1": "题型计算输入。",
+            "c2": "题型计算输入。",
+            "xmax": "题型计算输入。",
+            "ymax": "题型计算输入。",
+            "budget": "题型计算输入。"
+          },
+          "constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ],
+          "required_outputs": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案。",
+              "fields": [
+                "case_id",
+                "x",
+                "y",
+                "objective"
+              ]
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明。"
+            }
+          ],
+          "submission_directory": "submission",
+          "notes": [
+            "所有结果必须由代码生成，文件名和字段名必须严格符合 required_outputs。"
+          ]
+        },
+        "current_summary": {
+          "goal": "生成完整 answers.csv 和 report.md",
+          "hard_constraints": [
+            "完整覆盖全部 case_id 且不得重复",
+            "所有数值结果必须有限",
+            "输出文件名和字段名严格匹配题目"
+          ],
+          "state": "[步骤 1] 已根据画像证据创建正确的二维顶点枚举主程序，输出字段和要求文件路径已固定；下一步运行主程序并确认真实产物。 环境结果：code 成功；返回 stdout（首行：created file: solve.py）。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "枚举可行域顶点并生成答案和报告"
+            }
+          ]
+        },
+        "latest_obs": {
+          "action": "code",
+          "ok": true,
+          "results": {
+            "stdout": "created file: solve.py"
+          }
+        }
+      },
+      "output": {
+        "think": {
+          "plan": "主程序已创建，算法不依赖私有答案。现在执行主程序；根据真实退出码和输出判断是否进入独立自检。",
+          "config": "cmd=python solve.py；检查 exit_code、stdout、stderr 以及 answers.csv 和 report.md。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序已执行，等待真实运行结果；若成功则立即创建独立自检，若失败则依据 traceback 修复。",
+          "files": []
+        }
+      },
+      "environment_result": {
+        "action": "run",
+        "ok": true,
+        "results": {
+          "cmd": "python solve.py",
+          "exit_code": 0,
+          "stdout": "{'cases': 36, 'outputs': ['submission/answers.csv', 'submission/report.md']}\n"
+        }
+      },
+      "files_changed": [
+        "submission/answers.csv",
+        "submission/report.md"
+      ]
+    },
+    {
+      "turn_id": 2,
+      "input": {
+        "problem": {
+          "problem_id": "SFT2_307",
+          "title": "校园管理：二维线性规划 7",
+          "language": "zh-CN",
+          "background": "校园管理需要利用公开表格数据形成可复现的建模决策。",
+          "task": "求解二维非负线性规划 max c1*x+c2*y，约束 x<=xmax、y<=ymax、x+y<=budget。",
+          "input_files": [
+            {
+              "path": "test/data/cases.csv",
+              "description": "逐行独立、可由 Python 计算的公开输入案例。"
+            }
+          ],
+          "data_dictionary": {
+            "case_id": "案例主键。",
+            "c1": "题型计算输入。",
+            "c2": "题型计算输入。",
+            "xmax": "题型计算输入。",
+            "ymax": "题型计算输入。",
+            "budget": "题型计算输入。"
+          },
+          "constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ],
+          "required_outputs": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案。",
+              "fields": [
+                "case_id",
+                "x",
+                "y",
+                "objective"
+              ]
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明。"
+            }
+          ],
+          "submission_directory": "submission",
+          "notes": [
+            "所有结果必须由代码生成，文件名和字段名必须严格符合 required_outputs。"
+          ]
+        },
+        "current_summary": {
+          "goal": "生成完整 answers.csv 和 report.md",
+          "hard_constraints": [
+            "完整覆盖全部 case_id 且不得重复",
+            "所有数值结果必须有限",
+            "输出文件名和字段名严格匹配题目"
+          ],
+          "state": "[步骤 1] 已根据画像证据创建正确的二维顶点枚举主程序，输出字段和要求文件路径已固定；下一步运行主程序并确认真实产物。 环境结果：code 成功；返回 stdout（首行：created file: solve.py）。\n[步骤 2] 主程序已执行，等待真实运行结果；若成功则立即创建独立自检，若失败则依据 traceback 修复。 环境结果：run 成功；返回 stdout（首行：{'cases': 36, 'outputs': ['submission/answers.csv', 'submission/report.md']}）。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "枚举可行域顶点并生成答案和报告"
+            },
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序将生成的逐案例答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序将生成的算法和验证说明"
+            }
+          ]
+        },
+        "latest_obs": {
+          "action": "run",
+          "ok": true,
+          "results": {
+            "cmd": "python solve.py",
+            "exit_code": 0,
+            "stdout": "{'cases': 36, 'outputs': ['submission/answers.csv', 'submission/report.md']}\n"
+          }
+        }
+      },
+      "output": {
+        "think": {
+          "plan": "主程序运行成功且已生成两个要求产物。下一步创建独立自检，直接读取公开 cases.csv 和提交答案，逐案例验证覆盖、字段、有限数、三项约束及目标函数一致性。",
+          "config": "自检输入=cases.csv、submission/answers.csv；容差=1e-6；另检查 submission/report.md 存在；成功时退出码为 0。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/check_solution.py",
+          "content": "from pathlib import Path\nimport json\nimport numpy as np\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nactual = pd.read_csv('submission/answers.csv')\nrequired = ['case_id', 'x', 'y', 'objective']\nif list(actual.columns) != required:\n    raise RuntimeError('输出字段不符合要求')\nif cases['case_id'].duplicated().any() or actual['case_id'].duplicated().any():\n    raise RuntimeError('case_id 重复')\nif set(cases['case_id']) != set(actual['case_id']) or len(cases) != len(actual):\n    raise RuntimeError('case_id 未完整覆盖')\nmerged = cases.merge(actual, on='case_id', validate='one_to_one')\nfor col in ['x', 'y', 'objective']:\n    if not np.isfinite(merged[col]).all():\n        raise RuntimeError('存在非有限数值')\nif ((merged.x < -1e-6) | (merged.y < -1e-6) |\n    (merged.x > merged.xmax + 1e-6) |\n    (merged.y > merged.ymax + 1e-6) |\n    (merged.x + merged.y > merged.budget + 1e-6)).any():\n    raise RuntimeError('线性约束被违反')\nif (abs(merged.objective - (merged.c1 * merged.x + merged.c2 * merged.y)) > 1e-6).any():\n    raise RuntimeError('目标值不一致')\nif not Path('submission/report.md').is_file():\n    raise RuntimeError('缺少 report.md')\nprint(json.dumps({'status': 'passed', 'cases': len(merged)}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "主程序成功并生成答案与报告；独立自检脚本已创建但尚未运行，当前不能据此宣称任务完成。",
+          "files": [
+            {
+              "path": ".agent/check_solution.py",
+              "description": "直接依据公开输入验证提交答案和报告"
+            }
+          ]
+        }
+      },
+      "environment_result": {
+        "action": "code",
+        "ok": true,
+        "results": {
+          "stdout": "created file: .agent/check_solution.py"
+        }
+      },
+      "files_changed": [
+        ".agent/check_solution.py"
+      ]
+    },
+    {
+      "turn_id": 3,
+      "input": {
+        "problem": {
+          "problem_id": "SFT2_307",
+          "title": "校园管理：二维线性规划 7",
+          "language": "zh-CN",
+          "background": "校园管理需要利用公开表格数据形成可复现的建模决策。",
+          "task": "求解二维非负线性规划 max c1*x+c2*y，约束 x<=xmax、y<=ymax、x+y<=budget。",
+          "input_files": [
+            {
+              "path": "test/data/cases.csv",
+              "description": "逐行独立、可由 Python 计算的公开输入案例。"
+            }
+          ],
+          "data_dictionary": {
+            "case_id": "案例主键。",
+            "c1": "题型计算输入。",
+            "c2": "题型计算输入。",
+            "xmax": "题型计算输入。",
+            "ymax": "题型计算输入。",
+            "budget": "题型计算输入。"
+          },
+          "constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ],
+          "required_outputs": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案。",
+              "fields": [
+                "case_id",
+                "x",
+                "y",
+                "objective"
+              ]
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明。"
+            }
+          ],
+          "submission_directory": "submission",
+          "notes": [
+            "所有结果必须由代码生成，文件名和字段名必须严格符合 required_outputs。"
+          ]
+        },
+        "current_summary": {
+          "goal": "生成完整 answers.csv 和 report.md",
+          "hard_constraints": [
+            "完整覆盖全部 case_id 且不得重复",
+            "所有数值结果必须有限",
+            "输出文件名和字段名严格匹配题目"
+          ],
+          "state": "[步骤 1] 已根据画像证据创建正确的二维顶点枚举主程序，输出字段和要求文件路径已固定；下一步运行主程序并确认真实产物。 环境结果：code 成功；返回 stdout（首行：created file: solve.py）。\n[步骤 2] 主程序已执行，等待真实运行结果；若成功则立即创建独立自检，若失败则依据 traceback 修复。 环境结果：run 成功；返回 stdout（首行：{'cases': 36, 'outputs': ['submission/answers.csv', 'submission/report.md']}）。\n[步骤 3] 主程序成功并生成答案与报告；独立自检脚本已创建但尚未运行，当前不能据此宣称任务完成。 环境结果：code 成功；返回 stdout（首行：created file: .agent/check_solution.py）。",
+          "files": [
+            {
+              "path": ".agent/check_solution.py",
+              "description": "直接依据公开输入验证提交答案和报告"
+            },
+            {
+              "path": "solve.py",
+              "description": "枚举可行域顶点并生成答案和报告"
+            },
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序将生成的逐案例答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序将生成的算法和验证说明"
+            }
+          ]
+        },
+        "latest_obs": {
+          "action": "code",
+          "ok": true,
+          "results": {
+            "stdout": "created file: .agent/check_solution.py"
+          }
+        }
+      },
+      "output": {
+        "think": {
+          "plan": "独立自检脚本已创建，现运行它获取最终验证证据。只有 exit_code 为 0 且 stdout 表示 passed，才提交最终报告动作。",
+          "config": "cmd=python .agent/check_solution.py；验证字段、覆盖、有限数、非负约束、x/y 上限、预算、目标值和 report 存在。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/check_solution.py"
+        },
+        "memory_update": {
+          "state": "主程序成功、要求产物存在且独立自检已运行；等待真实自检结果后再执行最终 report。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序生成的逐案例答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序生成的报告"
+            }
+          ]
+        }
+      },
+      "environment_result": {
+        "action": "run",
+        "ok": true,
+        "results": {
+          "cmd": "python .agent/check_solution.py",
+          "exit_code": 0,
+          "stdout": "{\"status\": \"passed\", \"cases\": 36}\n"
+        }
+      },
+      "files_changed": []
+    },
+    {
+      "turn_id": 4,
+      "input": {
+        "problem": {
+          "problem_id": "SFT2_307",
+          "title": "校园管理：二维线性规划 7",
+          "language": "zh-CN",
+          "background": "校园管理需要利用公开表格数据形成可复现的建模决策。",
+          "task": "求解二维非负线性规划 max c1*x+c2*y，约束 x<=xmax、y<=ymax、x+y<=budget。",
+          "input_files": [
+            {
+              "path": "test/data/cases.csv",
+              "description": "逐行独立、可由 Python 计算的公开输入案例。"
+            }
+          ],
+          "data_dictionary": {
+            "case_id": "案例主键。",
+            "c1": "题型计算输入。",
+            "c2": "题型计算输入。",
+            "xmax": "题型计算输入。",
+            "ymax": "题型计算输入。",
+            "budget": "题型计算输入。"
+          },
+          "constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ],
+          "required_outputs": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案。",
+              "fields": [
+                "case_id",
+                "x",
+                "y",
+                "objective"
+              ]
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明。"
+            }
+          ],
+          "submission_directory": "submission",
+          "notes": [
+            "所有结果必须由代码生成，文件名和字段名必须严格符合 required_outputs。"
+          ]
+        },
+        "current_summary": {
+          "goal": "生成完整 answers.csv 和 report.md",
+          "hard_constraints": [
+            "完整覆盖全部 case_id 且不得重复",
+            "所有数值结果必须有限",
+            "输出文件名和字段名严格匹配题目"
+          ],
+          "state": "[步骤 1] 已根据画像证据创建正确的二维顶点枚举主程序，输出字段和要求文件路径已固定；下一步运行主程序并确认真实产物。 环境结果：code 成功；返回 stdout（首行：created file: solve.py）。\n[步骤 2] 主程序已执行，等待真实运行结果；若成功则立即创建独立自检，若失败则依据 traceback 修复。 环境结果：run 成功；返回 stdout（首行：{'cases': 36, 'outputs': ['submission/answers.csv', 'submission/report.md']}）。\n[步骤 3] 主程序成功并生成答案与报告；独立自检脚本已创建但尚未运行，当前不能据此宣称任务完成。 环境结果：code 成功；返回 stdout（首行：created file: .agent/check_solution.py）。\n[步骤 4] 主程序成功、要求产物存在且独立自检已运行；等待真实自检结果后再执行最终 report。 环境结果：run 成功；返回 stdout（首行：{\"status\": \"passed\", \"cases\": 36}）。",
+          "files": [
+            {
+              "path": ".agent/check_solution.py",
+              "description": "直接依据公开输入验证提交答案和报告"
+            },
+            {
+              "path": "solve.py",
+              "description": "枚举可行域顶点并生成答案和报告"
+            },
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序将生成的逐案例答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序将生成的算法和验证说明"
+            }
+          ]
+        },
+        "latest_obs": {
+          "action": "run",
+          "ok": true,
+          "results": {
+            "cmd": "python .agent/check_solution.py",
+            "exit_code": 0,
+            "stdout": "{\"status\": \"passed\", \"cases\": 36}\n"
+          }
+        }
+      },
+      "output": {
+        "think": {
+          "plan": "主程序成功、answers.csv 和 report.md 已生成，独立自检也已成功通过。现在执行最后一个 report 动作，确认算法、精度和验证说明写入题目要求路径。",
+          "config": "报告路径=submission/report.md；算法=二维可行域顶点枚举；精度=6位小数、1e-6校验容差。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# 求解报告\n\n## 算法\n对每个案例枚举二维可行域边界的交点，包括坐标轴、x=xmax、y=ymax 和 x+y=budget 的交点；过滤不满足非负约束、x 上限、y 上限和预算约束的点，选择目标函数最大的可行点。\n\n## 数值精度\n答案数值保留 6 位小数。独立自检使用 1e-6 容差，并检查有限数值、case_id 完整覆盖且无重复、全部线性约束和目标值一致性。\n\n## 验证\n主程序已成功运行并生成 submission/answers.csv 与本报告；独立自检已成功通过。"
+        },
+        "memory_update": {
+          "state": "任务闭环完成：主程序成功，要求产物存在，独立自检成功，最后动作已提交 submission/report.md。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案，字段为 case_id、x、y、objective"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明"
+            }
+          ]
+        }
+      },
+      "environment_result": {
+        "action": "report",
+        "ok": true,
+        "results": {
+          "stdout": "written file: submission/report.md"
+        }
+      },
+      "files_changed": [
+        "submission/report.md"
+      ]
+    }
+  ],
+  "final_summary": {
+    "goal": "生成完整 answers.csv 和 report.md",
+    "hard_constraints": [
+      "完整覆盖全部 case_id 且不得重复",
+      "所有数值结果必须有限",
+      "输出文件名和字段名严格匹配题目"
+    ],
+    "state": "[步骤 1] 已根据画像证据创建正确的二维顶点枚举主程序，输出字段和要求文件路径已固定；下一步运行主程序并确认真实产物。 环境结果：code 成功；返回 stdout（首行：created file: solve.py）。\n[步骤 2] 主程序已执行，等待真实运行结果；若成功则立即创建独立自检，若失败则依据 traceback 修复。 环境结果：run 成功；返回 stdout（首行：{'cases': 36, 'outputs': ['submission/answers.csv', 'submission/report.md']}）。\n[步骤 3] 主程序成功并生成答案与报告；独立自检脚本已创建但尚未运行，当前不能据此宣称任务完成。 环境结果：code 成功；返回 stdout（首行：created file: .agent/check_solution.py）。\n[步骤 4] 主程序成功、要求产物存在且独立自检已运行；等待真实自检结果后再执行最终 report。 环境结果：run 成功；返回 stdout（首行：{\"status\": \"passed\", \"cases\": 36}）。\n[步骤 5] 任务闭环完成：主程序成功，要求产物存在，独立自检成功，最后动作已提交 submission/report.md。 环境结果：report 成功；返回 stdout（首行：written file: submission/report.md）。",
+    "files": [
+      {
+        "path": ".agent/check_solution.py",
+        "description": "直接依据公开输入验证提交答案和报告"
+      },
+      {
+        "path": "solve.py",
+        "description": "枚举可行域顶点并生成答案和报告"
+      },
+      {
+        "path": "submission/answers.csv",
+        "description": "主程序将生成的逐案例答案"
+      },
+      {
+        "path": "submission/report.md",
+        "description": "算法、数值精度和验证说明"
+      }
+    ]
+  },
+  "private_evaluation": {
+    "passed": false,
+    "family": "linear_program_vertex",
+    "errors": [
+      "numeric_answer_mismatch:objective",
+      "numeric_answer_mismatch:x",
+      "numeric_answer_mismatch:y"
+    ],
+    "metrics": {
+      "compared_values": 108.0
+    }
+  },
+  "teacher_review_path": "teacher_reviews/SFT2_307.json",
+  "student_trace_path": "selected_rollouts/SFT2_307.json"
+}

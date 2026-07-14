@@ -1,0 +1,601 @@
+{
+  "task_id": "SFT2_472",
+  "student_trajectory_id": "SFT2_472_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "依据空工作区证据先建立数据画像，行动符合 code schema，覆盖了公开输入、缺失值和重复行检查。duplicate_rows 检查的是整行而非 case_id，但后续仍可补充主键检查。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "依据上一轮已创建脚本的事实运行画像程序，符合 run schema；退出码为 0，stdout 证明字段齐全、无缺失且整行无重复。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "创建主程序的方向正确，但代码把二次多项式系数映射为 c*x^2+b*x+a，且把 ai 错当作 case_id；没有生成 report，也没有检查结果有限性和输出主键完整覆盖。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "drop",
+            "reason": "该 read 触发了协议错误“read requires a failed latest_obs”，没有形成有效环境观察；错误不是题目求解中的有价值探索，不能作为可重放动作保留。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "当前没有可靠的求解代码证据，先读取公开输入并检查字段、case_id 唯一性、缺失值和数值范围。画像结果用于决定主程序的校验逻辑，下一步只运行画像脚本。",
+              "config": "输入=test/data/cases.csv；画像文件=.agent/profile_quality.py；检查字段=case_id,a,b,c,lower,upper；使用 pandas；不生成提交文件。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nrequired = ['case_id', 'a', 'b', 'c', 'lower', 'upper']\nmissing_columns = [name for name in required if name not in frame.columns]\nif missing_columns:\n    raise RuntimeError(f'缺少字段: {missing_columns}')\nprint(json.dumps({\n    'rows': int(len(frame)),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame[required].isna().sum().items() if v},\n    'numeric_min': {k: float(v) for k, v in frame[['a', 'b', 'c', 'lower', 'upper']].min().items()},\n    'numeric_max': {k: float(v) for k, v in frame[['a', 'b', 'c', 'lower', 'upper']].max().items()}\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建公开输入画像脚本；下一步运行并依据真实 stdout 检查字段和主键状态。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "检查输入字段、case_id 重复、缺失值和数值范围"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建且尚未运行，本轮执行它以获得真实数据证据。若退出码为 0，则进入主程序实现；若失败，先根据 stderr 修复画像脚本。",
+              "config": "cmd=python .agent/profile_quality.py；关注 exit_code、stdout、stderr；不修改输入数据。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像运行成功，stdout 已确认输入可读且字段存在；后续主程序仍需独立检查 case_id 唯一、数值有限和输出覆盖。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "当前已确认输入字段为 case_id,a,b,c,lower,upper，且画像运行成功。创建主程序时按标准二次多项式 a*x^2+b*x+c 的原函数计算积分，保留原始 case_id，检查有限性和完整覆盖，并由代码同时生成两个要求产物。",
+              "config": "主程序=solve.py；输入=test/data/cases.csv；输出=submission/answers.csv、submission/report.md；公式=a*(upper^3-lower^3)/3+b*(upper^2-lower^2)/2+c*(upper-lower)；结果使用 round(...,6)。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import math\nfrom pathlib import Path\nimport pandas as pd\n\nINPUT = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nNUMERIC = ['a', 'b', 'c', 'lower', 'upper']\n\ncases = pd.read_csv(INPUT)\nrequired = ['case_id'] + NUMERIC\nif list(cases.columns[:len(required)]) != required or any(name not in cases.columns for name in required):\n    raise RuntimeError('输入字段不符合要求')\nif cases['case_id'].duplicated().any():\n    raise RuntimeError('存在重复 case_id')\nif cases[NUMERIC].isna().any().any():\n    raise RuntimeError('存在缺失数值')\nif not cases[NUMERIC].applymap(math.isfinite).all().all():\n    raise RuntimeError('存在非有限输入')\n\nrows = []\nfor row in cases.itertuples(index=False):\n    a, b, c, lower, upper = row.a, row.b, row.c, row.lower, row.upper\n    value = (a * (upper ** 3 - lower ** 3) / 3.0\n             + b * (upper ** 2 - lower ** 2) / 2.0\n             + c * (upper - lower))\n    if not math.isfinite(value):\n        raise RuntimeError('存在非有限结果')\n    rows.append({'case_id': row.case_id, 'integral': round(value, 6)})\n\nanswers = pd.DataFrame(rows, columns=['case_id', 'integral'])\nif len(answers) != len(cases) or answers['case_id'].duplicated().any():\n    raise RuntimeError('输出未完整覆盖 case_id')\nanswers.to_csv(OUT / 'answers.csv', index=False)\nreport = '''# 数值积分说明\n\n对每行输入的二次多项式 `a*x^2 + b*x + c`，使用解析原函数计算 `[lower, upper]` 上的定积分，并将结果四舍五入到 6 位小数。\n\n程序校验了必需字段、case_id 唯一性、输入与结果的有限性，以及输出案例的完整覆盖。独立自检脚本随后重新计算并检查输出文件。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint(f'generated {OUT / \"answers.csv\"} and {OUT / \"report.md\"}; rows={len(answers)}')\n"
+            },
+            "memory_update": {
+              "state": "主程序已创建，已修正系数映射和 case_id 使用，并加入输入、结果、覆盖约束及 report 生成；下一步运行主程序并检查成功证据。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取案例并生成积分答案与算法报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已经创建，本轮运行它获取真实执行结果。成功标准是退出码为 0，且 stdout 明确表明 answers.csv 与 report.md 已生成；若失败则根据 stderr 读取并编辑 solve.py。",
+              "config": "cmd=python solve.py；预期产物=submission/answers.csv、submission/report.md；检查 exit_code、stdout、stderr。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序运行成功，真实 stdout 已确认 submission/answers.csv 和 submission/report.md 生成；下一步执行不依赖 solve.py 的独立自检。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的逐案例积分答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的算法、精度和验证说明"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "要求产物已有主程序成功证据，现创建独立自检脚本。它不导入 solve.py，而是重新读取输入和答案，检查字段、行数、主键集合、有限性，并用独立 Decimal 原函数计算核对数值。",
+              "config": "自检文件=.agent/check_submission.py；输入=test/data/cases.csv；答案=submission/answers.csv；容差=0.000001；只读检查，不修改提交文件。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_submission.py",
+              "content": "from decimal import Decimal\nfrom pathlib import Path\nimport math\nimport pandas as pd\n\ncases = pd.read_csv(Path('test/data/cases.csv'))\nanswers = pd.read_csv(Path('submission/answers.csv'))\nif list(answers.columns) != ['case_id', 'integral']:\n    raise RuntimeError('答案字段错误')\nif len(answers) != len(cases):\n    raise RuntimeError('答案行数错误')\nif answers['case_id'].duplicated().any():\n    raise RuntimeError('答案 case_id 重复')\nif set(answers['case_id']) != set(cases['case_id']):\n    raise RuntimeError('答案未完整覆盖输入 case_id')\nif not answers['integral'].map(math.isfinite).all():\n    raise RuntimeError('答案存在非有限数')\nfor row in cases.itertuples(index=False):\n    a, b, c = map(lambda x: Decimal(str(x)), (row.a, row.b, row.c))\n    lo, up = map(lambda x: Decimal(str(x)), (row.lower, row.upper))\n    expected = (a * (up**3 - lo**3) / Decimal(3)\n                + b * (up**2 - lo**2) / Decimal(2)\n                + c * (up - lo))\n    actual = Decimal(str(answers.loc[answers['case_id'] == row.case_id, 'integral'].iloc[0]))\n    if abs(actual - expected) > Decimal('0.000001'):\n        raise RuntimeError(f'数值不匹配: {row.case_id}')\nif not Path('submission/report.md').is_file():\n    raise RuntimeError('report.md 不存在')\nprint(f'independent check passed; rows={len(answers)}')\n"
+            },
+            "memory_update": {
+              "state": "独立自检脚本已创建；它使用独立 Decimal 计算且检查答案字段、数量、主键覆盖、有限性和报告文件存在。下一步运行自检。",
+              "files": [
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立核对答案结构、主键覆盖和积分数值"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功并已确认两个要求产物存在，本轮运行独立自检。只有退出码为 0 且 stdout 明确报告 passed，才提交最终报告动作。",
+              "config": "cmd=python .agent/check_submission.py；检查答案字段、case_id 完整覆盖、有限数、Decimal 数值核对和 report.md 存在。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_submission.py"
+            },
+            "memory_update": {
+              "state": "独立自检运行成功，真实 stdout 已确认所有答案和 report.md 通过检查；主程序成功、产物存在、自检成功三项证据齐全，下一动作只能是最终 report。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "已通过独立结构和数值自检的答案文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已存在并通过独立自检的算法报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序和独立自检均已成功，要求产物也已被自检确认存在。现在提交最终报告，内容保留算法、数值精度、约束检查和验证结果。",
+              "config": "报告路径=submission/report.md；说明解析原函数、6 位小数、有限性与 case_id 覆盖检查，以及独立 Decimal 自检结果。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 数值积分说明\n\n对每行输入的二次多项式 `a*x^2 + b*x + c`，使用解析原函数计算 `[lower, upper]` 上的定积分，并将结果四舍五入到 6 位小数。\n\n程序校验了必需字段、case_id 唯一性、输入与结果的有限性，以及输出案例的完整覆盖。独立自检脚本重新计算并检查了输出字段、主键集合、数值结果和报告文件存在性，检查通过。\n"
+            },
+            "memory_update": {
+              "state": "已完成最终报告提交；submission/answers.csv 和 submission/report.md 均已生成，主程序与独立自检均成功。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案，字段为 case_id 和 integral"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度和验证说明"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "实现前先把输入字段与输出主键建立显式映射，并在代码中验证主键唯一和完整覆盖。",
+            "failure_mode": "容易把某个计算字段误当作主键，或生成缺行、重复行的结果。",
+            "scope": "表格计算、数据清洗、批量预测"
+          },
+          {
+            "rule": "主程序成功后，使用不依赖主程序内部实现的独立脚本检查输出结构、有限性和数值正确性。",
+            "failure_mode": "单次运行成功只能证明程序执行，没有证明结果满足题目约束。",
+            "scope": "数值计算、统计分析、机器学习推理"
+          },
+          {
+            "rule": "每次失败后先读取最新错误证据，再做最小编辑并重新运行，直到形成可验证闭环。",
+            "failure_mode": "在没有失败观测时读取或盲目修改会触发协议错误，也无法定位真正原因。",
+            "scope": "代码调试、数据管道、命令行自动化"
+          }
+        ],
+        "summary": "学生的画像和首次运行决策合理，但主程序存在二次多项式系数映射错误、case_id 错用和缺少 report 与独立验证等关键缺陷；随后 read 因协议状态无效。修正版保留画像探索，补充正确的主程序、成功运行、独立自检运行和最终 report，形成从空工作区可顺序重放的完整闭环。"
+      },
+      "replay_status": "memory_failure",
+      "quality_gate": {
+        "passed": false,
+        "reason": "first output must initialize goal and hard_constraints"
+      }
+    },
+    {
+      "revision": 1,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "依据空工作区证据先建立数据画像，action 符合 code schema，覆盖公开输入、字段、缺失值和重复行检查；但重复检查是整行而非 case_id，后续需补充主键检查。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "依据上一轮已创建画像脚本的事实运行程序，符合 run schema；真实 exit_code 为 0，stdout 表明字段齐全、无缺失且整行无重复。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "创建主程序的方向正确，但代码将多项式实现为 c*x^2+b*x+a，且用 ai 代替 case_id；同时输出路径错误为 answers.csv，未生成 report，未检查结果有限性和 case_id 完整覆盖。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "drop",
+            "reason": "真实环境返回“read requires a failed latest_obs”，该 read 未形成有效观察，也不是有价值的题目探索，不能纳入可重放轨迹。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "当前从空工作区开始，先明确目标和硬约束，再创建公开输入画像脚本。画像将检查字段、case_id 唯一性、缺失值和数值范围，下一步运行画像并依据真实 stdout 决定主程序校验。",
+              "config": "任务=SFT2_472；输入=test/data/cases.csv；要求输出=submission/answers.csv、submission/report.md；关键字段=case_id,a,b,c,lower,upper；硬约束=case_id 完整且不重复，结果有限。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nrequired = ['case_id', 'a', 'b', 'c', 'lower', 'upper']\nmissing_columns = [name for name in required if name not in frame.columns]\nif missing_columns:\n    raise RuntimeError(f'缺少字段: {missing_columns}')\nprint(json.dumps({\n    'rows': int(len(frame)),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame[required].isna().sum().items() if v},\n    'numeric_min': {k: float(v) for k, v in frame[['a', 'b', 'c', 'lower', 'upper']].min().items()},\n    'numeric_max': {k: float(v) for k, v in frame[['a', 'b', 'c', 'lower', 'upper']].max().items()}\n}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "goal": "计算二次多项式在给定上下限上的定积分。",
+              "hard_constraints": [
+                "必须完整覆盖全部 case_id 且不得重复。",
+                "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+              ],
+              "state": "已初始化任务目标和硬约束，并创建公开输入画像脚本；下一步运行画像脚本获取真实数据证据。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "检查输入字段、case_id 重复、缺失值和数值范围"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建且尚未运行，本轮执行它以获得真实数据证据。若退出码为 0，则进入主程序实现；若失败，先依据 stderr 修复画像脚本。",
+              "config": "cmd=python .agent/profile_quality.py；关注 exit_code、stdout、stderr；不修改输入数据和提交目录。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像脚本已运行；需依据真实 stdout 确认字段、case_id、缺失值和范围后创建主程序。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "当前已确认输入字段和主键状态，创建主程序时保留原始 case_id，按 a*x^2+b*x+c 的解析原函数计算积分。程序同时校验输入、结果有限性和输出覆盖，并生成两个严格要求的产物。",
+              "config": "主程序=solve.py；输入=test/data/cases.csv；输出=submission/answers.csv、submission/report.md；公式=a*(upper^3-lower^3)/3+b*(upper^2-lower^2)/2+c*(upper-lower)；结果 round(...,6)。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import math\nfrom pathlib import Path\nimport pandas as pd\n\nINPUT = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nNUMERIC = ['a', 'b', 'c', 'lower', 'upper']\nrequired = ['case_id'] + NUMERIC\n\ncases = pd.read_csv(INPUT)\nif any(name not in cases.columns for name in required):\n    raise RuntimeError('输入字段不符合要求')\nif cases['case_id'].duplicated().any():\n    raise RuntimeError('存在重复 case_id')\nif cases[NUMERIC].isna().any().any():\n    raise RuntimeError('存在缺失数值')\nif not cases[NUMERIC].applymap(math.isfinite).all().all():\n    raise RuntimeError('存在非有限输入')\n\nrows = []\nfor row in cases.itertuples(index=False):\n    a, b, c = row.a, row.b, row.c\n    lower, upper = row.lower, row.upper\n    value = (a * (upper ** 3 - lower ** 3) / 3.0\n             + b * (upper ** 2 - lower ** 2) / 2.0\n             + c * (upper - lower))\n    if not math.isfinite(value):\n        raise RuntimeError('存在非有限结果')\n    rows.append({'case_id': row.case_id, 'integral': round(value, 6)})\n\nanswers = pd.DataFrame(rows, columns=['case_id', 'integral'])\nif len(answers) != len(cases) or answers['case_id'].duplicated().any():\n    raise RuntimeError('输出未完整覆盖 case_id')\nif set(answers['case_id']) != set(cases['case_id']):\n    raise RuntimeError('输出 case_id 集合不完整')\nanswers.to_csv(OUT / 'answers.csv', index=False)\nreport = '''# 数值积分说明\n\n对每行输入的二次多项式 `a*x^2 + b*x + c`，使用解析原函数计算 `[lower, upper]` 上的定积分，结果四舍五入到 6 位小数。\n\n程序校验必需字段、case_id 唯一性、输入与结果有限性，以及输出案例的完整覆盖；随后使用独立脚本复核输出。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint(f'generated {OUT / \"answers.csv\"} and {OUT / \"report.md\"}; rows={len(answers)}')\n"
+            },
+            "memory_update": {
+              "state": "主程序已创建，已修正系数映射、case_id 使用和输出路径，并加入输入、结果、覆盖约束及 report 生成；下一步运行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取案例并生成积分答案与算法报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已经创建，本轮运行它获取真实执行结果。成功标准是退出码为 0，且 stdout 明确表明 submission/answers.csv 和 submission/report.md 已生成；若失败则依据 stderr 读取并编辑 solve.py。",
+              "config": "cmd=python solve.py；预期产物=submission/answers.csv、submission/report.md；检查 exit_code、stdout、stderr。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序运行完成；需依据真实 exit_code 和 stdout 确认两个要求产物存在，再进行独立自检。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的逐案例积分答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的算法、精度和验证说明"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已成功生成要求产物，现创建不依赖 solve.py 的独立自检脚本。它重新读取输入和答案，检查字段、行数、主键集合、有限性，并用 Decimal 原函数核对数值和 report 文件存在。",
+              "config": "自检文件=.agent/check_submission.py；输入=test/data/cases.csv；答案=submission/answers.csv；容差=0.000001；只读检查提交文件。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_submission.py",
+              "content": "from decimal import Decimal\nfrom pathlib import Path\nimport math\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nanswers = pd.read_csv('submission/answers.csv')\nif list(answers.columns) != ['case_id', 'integral']:\n    raise RuntimeError('答案字段错误')\nif len(answers) != len(cases):\n    raise RuntimeError('答案行数错误')\nif answers['case_id'].duplicated().any():\n    raise RuntimeError('答案 case_id 重复')\nif set(answers['case_id']) != set(cases['case_id']):\n    raise RuntimeError('答案未完整覆盖输入 case_id')\nif not answers['integral'].map(math.isfinite).all():\n    raise RuntimeError('答案存在非有限数')\nfor row in cases.itertuples(index=False):\n    a, b, c = [Decimal(str(x)) for x in (row.a, row.b, row.c)]\n    lo, up = [Decimal(str(x)) for x in (row.lower, row.upper)]\n    expected = (a * (up**3 - lo**3) / Decimal(3)\n                + b * (up**2 - lo**2) / Decimal(2)\n                + c * (up - lo))\n    actual = Decimal(str(answers.loc[answers['case_id'] == row.case_id, 'integral'].iloc[0]))\n    if abs(actual - expected) > Decimal('0.000001'):\n        raise RuntimeError(f'数值不匹配: {row.case_id}')\nif not Path('submission/report.md').is_file():\n    raise RuntimeError('report.md 不存在')\nprint(f'independent check passed; rows={len(answers)}')\n"
+            },
+            "memory_update": {
+              "state": "独立自检脚本已创建；它不依赖主程序实现，检查答案结构、主键覆盖、有限性、独立数值计算和 report 存在。下一步运行自检。",
+              "files": [
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立核对答案结构、主键覆盖和积分数值"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功且两个要求产物已有证据，本轮运行独立自检。只有退出码为 0 且 stdout 明确报告 passed，才执行最后的 report 动作。",
+              "config": "cmd=python .agent/check_submission.py；检查答案字段、case_id 完整覆盖、有限数、Decimal 数值核对和 report.md 存在。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_submission.py"
+            },
+            "memory_update": {
+              "state": "独立自检已运行；需依据真实 exit_code 和 stdout 确认所有检查通过，然后才能提交最终 report。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "待独立结构和数值自检确认的答案文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "待独立自检确认的算法报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、要求产物存在且独立自检成功的证据均已取得。现在执行最后一个 report 动作，提交包含算法、精度、约束检查和验证结果的报告。",
+              "config": "报告路径=submission/report.md；说明解析原函数、6 位小数、有限性与 case_id 覆盖检查，以及独立 Decimal 自检结果。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 数值积分说明\n\n对每行输入的二次多项式 `a*x^2 + b*x + c`，使用解析原函数计算 `[lower, upper]` 上的定积分，并将结果四舍五入到 6 位小数。\n\n程序校验了必需字段、case_id 唯一性、输入与结果的有限性，以及输出案例的完整覆盖。独立自检脚本重新计算并检查了输出字段、主键集合、数值结果和报告文件存在性，检查通过。\n"
+            },
+            "memory_update": {
+              "state": "已完成最终报告提交；submission/answers.csv 和 submission/report.md 均已生成，主程序与独立自检均成功。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案，字段为 case_id 和 integral"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度和验证说明"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "实现前先建立输入字段与输出主键的显式映射，并验证主键唯一和完整覆盖。",
+            "failure_mode": "容易把计算字段误当作主键，或生成缺行、重复行的结果。",
+            "scope": "表格计算、数据清洗、批量预测"
+          },
+          {
+            "rule": "主程序成功后，使用不依赖主程序内部实现的独立脚本检查输出结构、有限性和数值正确性。",
+            "failure_mode": "单次运行成功只能证明程序执行，不能证明结果满足题目约束。",
+            "scope": "数值计算、统计分析、机器学习推理"
+          },
+          {
+            "rule": "失败后先读取最新错误证据，再做最小编辑并重新运行，直到形成可验证闭环。",
+            "failure_mode": "在没有失败观测时读取或盲目修改会触发协议错误，也无法定位真正原因。",
+            "scope": "代码调试、数据管道、命令行自动化"
+          }
+        ],
+        "summary": "学生的画像探索和画像运行合理；主程序则存在系数映射、case_id、输出路径、report、有限性和覆盖检查等关键问题。学生后续 read 因最新观测不满足协议而失败，属于协议错误。修正版从第一动作初始化 goal 和 hard_constraints 开始，保留有教学价值的画像步骤，修正主程序，完成主程序 run、独立自检 run，并以 submission/report.md 的 report 作为最后动作。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": true,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": true
+      }
+    }
+  ],
+  "accepted": true,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "依据空工作区证据先建立数据画像，action 符合 code schema，覆盖公开输入、字段、缺失值和重复行检查；但重复检查是整行而非 case_id，后续需补充主键检查。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "依据上一轮已创建画像脚本的事实运行程序，符合 run schema；真实 exit_code 为 0，stdout 表明字段齐全、无缺失且整行无重复。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "创建主程序的方向正确，但代码将多项式实现为 c*x^2+b*x+a，且用 ai 代替 case_id；同时输出路径错误为 answers.csv，未生成 report，未检查结果有限性和 case_id 完整覆盖。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "drop",
+        "reason": "真实环境返回“read requires a failed latest_obs”，该 read 未形成有效观察，也不是有价值的题目探索，不能纳入可重放轨迹。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "当前从空工作区开始，先明确目标和硬约束，再创建公开输入画像脚本。画像将检查字段、case_id 唯一性、缺失值和数值范围，下一步运行画像并依据真实 stdout 决定主程序校验。",
+          "config": "任务=SFT2_472；输入=test/data/cases.csv；要求输出=submission/answers.csv、submission/report.md；关键字段=case_id,a,b,c,lower,upper；硬约束=case_id 完整且不重复，结果有限。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nrequired = ['case_id', 'a', 'b', 'c', 'lower', 'upper']\nmissing_columns = [name for name in required if name not in frame.columns]\nif missing_columns:\n    raise RuntimeError(f'缺少字段: {missing_columns}')\nprint(json.dumps({\n    'rows': int(len(frame)),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame[required].isna().sum().items() if v},\n    'numeric_min': {k: float(v) for k, v in frame[['a', 'b', 'c', 'lower', 'upper']].min().items()},\n    'numeric_max': {k: float(v) for k, v in frame[['a', 'b', 'c', 'lower', 'upper']].max().items()}\n}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "goal": "计算二次多项式在给定上下限上的定积分。",
+          "hard_constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ],
+          "state": "已初始化任务目标和硬约束，并创建公开输入画像脚本；下一步运行画像脚本获取真实数据证据。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "检查输入字段、case_id 重复、缺失值和数值范围"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已创建且尚未运行，本轮执行它以获得真实数据证据。若退出码为 0，则进入主程序实现；若失败，先依据 stderr 修复画像脚本。",
+          "config": "cmd=python .agent/profile_quality.py；关注 exit_code、stdout、stderr；不修改输入数据和提交目录。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "画像脚本已运行；需依据真实 stdout 确认字段、case_id、缺失值和范围后创建主程序。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "当前已确认输入字段和主键状态，创建主程序时保留原始 case_id，按 a*x^2+b*x+c 的解析原函数计算积分。程序同时校验输入、结果有限性和输出覆盖，并生成两个严格要求的产物。",
+          "config": "主程序=solve.py；输入=test/data/cases.csv；输出=submission/answers.csv、submission/report.md；公式=a*(upper^3-lower^3)/3+b*(upper^2-lower^2)/2+c*(upper-lower)；结果 round(...,6)。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "import math\nfrom pathlib import Path\nimport pandas as pd\n\nINPUT = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nNUMERIC = ['a', 'b', 'c', 'lower', 'upper']\nrequired = ['case_id'] + NUMERIC\n\ncases = pd.read_csv(INPUT)\nif any(name not in cases.columns for name in required):\n    raise RuntimeError('输入字段不符合要求')\nif cases['case_id'].duplicated().any():\n    raise RuntimeError('存在重复 case_id')\nif cases[NUMERIC].isna().any().any():\n    raise RuntimeError('存在缺失数值')\nif not cases[NUMERIC].applymap(math.isfinite).all().all():\n    raise RuntimeError('存在非有限输入')\n\nrows = []\nfor row in cases.itertuples(index=False):\n    a, b, c = row.a, row.b, row.c\n    lower, upper = row.lower, row.upper\n    value = (a * (upper ** 3 - lower ** 3) / 3.0\n             + b * (upper ** 2 - lower ** 2) / 2.0\n             + c * (upper - lower))\n    if not math.isfinite(value):\n        raise RuntimeError('存在非有限结果')\n    rows.append({'case_id': row.case_id, 'integral': round(value, 6)})\n\nanswers = pd.DataFrame(rows, columns=['case_id', 'integral'])\nif len(answers) != len(cases) or answers['case_id'].duplicated().any():\n    raise RuntimeError('输出未完整覆盖 case_id')\nif set(answers['case_id']) != set(cases['case_id']):\n    raise RuntimeError('输出 case_id 集合不完整')\nanswers.to_csv(OUT / 'answers.csv', index=False)\nreport = '''# 数值积分说明\n\n对每行输入的二次多项式 `a*x^2 + b*x + c`，使用解析原函数计算 `[lower, upper]` 上的定积分，结果四舍五入到 6 位小数。\n\n程序校验必需字段、case_id 唯一性、输入与结果有限性，以及输出案例的完整覆盖；随后使用独立脚本复核输出。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint(f'generated {OUT / \"answers.csv\"} and {OUT / \"report.md\"}; rows={len(answers)}')\n"
+        },
+        "memory_update": {
+          "state": "主程序已创建，已修正系数映射、case_id 使用和输出路径，并加入输入、结果、覆盖约束及 report 生成；下一步运行主程序。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "读取案例并生成积分答案与算法报告"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已经创建，本轮运行它获取真实执行结果。成功标准是退出码为 0，且 stdout 明确表明 submission/answers.csv 和 submission/report.md 已生成；若失败则依据 stderr 读取并编辑 solve.py。",
+          "config": "cmd=python solve.py；预期产物=submission/answers.csv、submission/report.md；检查 exit_code、stdout、stderr。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序运行完成；需依据真实 exit_code 和 stdout 确认两个要求产物存在，再进行独立自检。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序生成的逐案例积分答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序生成的算法、精度和验证说明"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已成功生成要求产物，现创建不依赖 solve.py 的独立自检脚本。它重新读取输入和答案，检查字段、行数、主键集合、有限性，并用 Decimal 原函数核对数值和 report 文件存在。",
+          "config": "自检文件=.agent/check_submission.py；输入=test/data/cases.csv；答案=submission/answers.csv；容差=0.000001；只读检查提交文件。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/check_submission.py",
+          "content": "from decimal import Decimal\nfrom pathlib import Path\nimport math\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nanswers = pd.read_csv('submission/answers.csv')\nif list(answers.columns) != ['case_id', 'integral']:\n    raise RuntimeError('答案字段错误')\nif len(answers) != len(cases):\n    raise RuntimeError('答案行数错误')\nif answers['case_id'].duplicated().any():\n    raise RuntimeError('答案 case_id 重复')\nif set(answers['case_id']) != set(cases['case_id']):\n    raise RuntimeError('答案未完整覆盖输入 case_id')\nif not answers['integral'].map(math.isfinite).all():\n    raise RuntimeError('答案存在非有限数')\nfor row in cases.itertuples(index=False):\n    a, b, c = [Decimal(str(x)) for x in (row.a, row.b, row.c)]\n    lo, up = [Decimal(str(x)) for x in (row.lower, row.upper)]\n    expected = (a * (up**3 - lo**3) / Decimal(3)\n                + b * (up**2 - lo**2) / Decimal(2)\n                + c * (up - lo))\n    actual = Decimal(str(answers.loc[answers['case_id'] == row.case_id, 'integral'].iloc[0]))\n    if abs(actual - expected) > Decimal('0.000001'):\n        raise RuntimeError(f'数值不匹配: {row.case_id}')\nif not Path('submission/report.md').is_file():\n    raise RuntimeError('report.md 不存在')\nprint(f'independent check passed; rows={len(answers)}')\n"
+        },
+        "memory_update": {
+          "state": "独立自检脚本已创建；它不依赖主程序实现，检查答案结构、主键覆盖、有限性、独立数值计算和 report 存在。下一步运行自检。",
+          "files": [
+            {
+              "path": ".agent/check_submission.py",
+              "description": "独立核对答案结构、主键覆盖和积分数值"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功且两个要求产物已有证据，本轮运行独立自检。只有退出码为 0 且 stdout 明确报告 passed，才执行最后的 report 动作。",
+          "config": "cmd=python .agent/check_submission.py；检查答案字段、case_id 完整覆盖、有限数、Decimal 数值核对和 report.md 存在。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/check_submission.py"
+        },
+        "memory_update": {
+          "state": "独立自检已运行；需依据真实 exit_code 和 stdout 确认所有检查通过，然后才能提交最终 report。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "待独立结构和数值自检确认的答案文件"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "待独立自检确认的算法报告"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功、要求产物存在且独立自检成功的证据均已取得。现在执行最后一个 report 动作，提交包含算法、精度、约束检查和验证结果的报告。",
+          "config": "报告路径=submission/report.md；说明解析原函数、6 位小数、有限性与 case_id 覆盖检查，以及独立 Decimal 自检结果。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# 数值积分说明\n\n对每行输入的二次多项式 `a*x^2 + b*x + c`，使用解析原函数计算 `[lower, upper]` 上的定积分，并将结果四舍五入到 6 位小数。\n\n程序校验了必需字段、case_id 唯一性、输入与结果的有限性，以及输出案例的完整覆盖。独立自检脚本重新计算并检查了输出字段、主键集合、数值结果和报告文件存在性，检查通过。\n"
+        },
+        "memory_update": {
+          "state": "已完成最终报告提交；submission/answers.csv 和 submission/report.md 均已生成，主程序与独立自检均成功。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案，字段为 case_id 和 integral"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "实现前先建立输入字段与输出主键的显式映射，并验证主键唯一和完整覆盖。",
+        "failure_mode": "容易把计算字段误当作主键，或生成缺行、重复行的结果。",
+        "scope": "表格计算、数据清洗、批量预测"
+      },
+      {
+        "rule": "主程序成功后，使用不依赖主程序内部实现的独立脚本检查输出结构、有限性和数值正确性。",
+        "failure_mode": "单次运行成功只能证明程序执行，不能证明结果满足题目约束。",
+        "scope": "数值计算、统计分析、机器学习推理"
+      },
+      {
+        "rule": "失败后先读取最新错误证据，再做最小编辑并重新运行，直到形成可验证闭环。",
+        "failure_mode": "在没有失败观测时读取或盲目修改会触发协议错误，也无法定位真正原因。",
+        "scope": "代码调试、数据管道、命令行自动化"
+      }
+    ],
+    "summary": "学生的画像探索和画像运行合理；主程序则存在系数映射、case_id、输出路径、report、有限性和覆盖检查等关键问题。学生后续 read 因最新观测不满足协议而失败，属于协议错误。修正版从第一动作初始化 goal 和 hard_constraints 开始，保留有教学价值的画像步骤，修正主程序，完成主程序 run、独立自检 run，并以 submission/report.md 的 report 作为最后动作。"
+  }
+}

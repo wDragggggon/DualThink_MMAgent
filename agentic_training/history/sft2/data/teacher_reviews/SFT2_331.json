@@ -1,0 +1,461 @@
+{
+  "task_id": "SFT2_331",
+  "student_trajectory_id": "SFT2_331_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "数据画像脚本创建动作符合 code schema，计划明确且依据题目硬约束；但尚未运行，不能把文件描述当作执行证据。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "运行画像脚本合理，exit_code 为 0，stdout 真实显示无重复、无缺失且包含两个数值字段；后续应据此继续建模。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "创建主程序方向正确，但无依据地读取 .agent/.seed，且提前把 submission/answers.csv 和 report.md 写入 memory_update；代码还未运行，不能宣称产物存在。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "在代码创建后执行主程序是合理动作；真实失败为 exit_code 1，stderr 明确指出 .agent/.seed 不存在。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "失败后读取完整源码符合 read schema，也符合先核对源码再修改的原则。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "读取结果已证明 .agent/.seed 不存在，但修复仍保留该无关依赖，因此没有针对错误根因完成修复；SEED_VALUE 也未被使用。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "编辑后重新运行是合理闭环动作；真实结果再次因同一 FileNotFoundError 失败。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "重复失败后重新读取源码符合证据驱动要求，但重复读取没有带来新的诊断信息。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "revise",
+            "reason": "编辑仍保留缺失的 .agent/.seed 依赖；np.clip 把 rho 强行限制到 [0,1]，不符合稳定 M/M/1 的输入约束，且数组条件表达式可能产生歧义并可能输出 inf，违反有限数约束。"
+          },
+          {
+            "turn_id": 9,
+            "verdict": "keep",
+            "reason": "编辑后运行是必要验证；真实结果仍为同一缺失文件错误。"
+          },
+          {
+            "turn_id": 10,
+            "verdict": "keep",
+            "reason": "读取源码动作符合 schema，但已经是第三次读取同一未修复代码，教学价值有限。"
+          },
+          {
+            "turn_id": 11,
+            "verdict": "revise",
+            "reason": "再次编辑没有消除 .agent/.seed 依赖，且继续保留不符合稳定性与有限数约束的计算逻辑，属于未根据既有证据有效修复。"
+          },
+          {
+            "turn_id": 12,
+            "verdict": "keep",
+            "reason": "重新运行仍是合理验证动作；真实结果为 exit_code 1 和同一 FileNotFoundError。"
+          },
+          {
+            "turn_id": 13,
+            "verdict": "drop",
+            "reason": "再次读取完全重复已有源码和错误证据，未形成新的修复或验证进展。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "已知画像运行成功，真实 stdout 显示输入包含 arrival_rate、service_rate，且无重复行、无缺失值。下一步创建不依赖未确认文件的主程序，按每行独立计算并显式检查稳定性、完整覆盖和有限数。",
+              "config": "主程序读取 test/data/cases.csv；公式 rho=arrival_rate/service_rate，L=rho/(1-rho)，W=L/arrival_rate；输出 submission/answers.csv，保留 6 位小数；不使用随机种子。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission/answers.csv')\n\nrequired = ['case_id', 'arrival_rate', 'service_rate']\ndf = pd.read_csv(DATA)\nif list(df.columns) != required:\n    raise ValueError(f'unexpected columns: {list(df.columns)}')\nif df['case_id'].duplicated().any():\n    raise ValueError('duplicate case_id')\nif df[required].isna().any().any():\n    raise ValueError('missing input')\nif (df['arrival_rate'] < 0).any() or (df['service_rate'] <= 0).any():\n    raise ValueError('invalid rates')\n\nrho = df['arrival_rate'] / df['service_rate']\nif (rho >= 1).any():\n    raise ValueError('unstable M/M/1 case')\nL = rho / (1 - rho)\nW = L / df['arrival_rate']\nif df['arrival_rate'].eq(0).any() or not all(map(math.isfinite, rho)) or not all(map(math.isfinite, L)) or not all(map(math.isfinite, W)):\n    raise ValueError('non-finite result')\n\nout = pd.DataFrame({'case_id': df['case_id'], 'rho': rho, 'L': L, 'W': W})\nOUT.parent.mkdir(parents=True, exist_ok=True)\nout.to_csv(OUT, index=False, float_format='%.6f')\nprint(f'wrote {len(out)} rows to {OUT}')"
+            },
+            "memory_update": {
+              "state": "画像证据已确认字段和数据质量；已创建仅依赖公开输入、按稳定 M/M/1 公式计算并检查硬约束的主程序，尚未运行。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取公开案例并生成 submission/answers.csv 的主程序"
+                }
+              ],
+              "goal": "对稳定 M/M/1 系统计算 rho、L 和 W。",
+              "hard_constraints": [
+                "必须完整覆盖全部 case_id 且不得重复。",
+                "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已经创建，编辑动作本身不能证明产物或计算成功。现在运行 python solve.py，依据真实 exit_code、stdout 和 stderr 判断是否需要修复。",
+              "config": "cmd=python solve.py；检查 submission/answers.csv 是否由程序生成以及运行返回值。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "已提交主程序运行；等待真实运行结果以确认 answers.csv 和计算过程。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "M/M/1 主计算程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序运行已成功并产生 answers.csv；现在创建独立自检程序，重新读取原始输入和输出，核对字段、case_id 覆盖与唯一性、有限数以及公式关系。",
+              "config": "独立脚本 verify.py 不导入 solve.py 的中间变量；读取 test/data/cases.csv 和 submission/answers.csv，使用独立计算检查 rho、L、W。"
+            },
+            "action": {
+              "type": "code",
+              "path": "verify.py",
+              "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\ninp = pd.read_csv('test/data/cases.csv')\nout = pd.read_csv('submission/answers.csv')\nexpected = ['case_id', 'rho', 'L', 'W']\nif list(out.columns) != expected:\n    raise AssertionError(f'unexpected output columns: {list(out.columns)}')\nif len(out) != len(inp):\n    raise AssertionError('row count mismatch')\nif out['case_id'].duplicated().any():\n    raise AssertionError('duplicate output case_id')\nif set(out['case_id']) != set(inp['case_id']):\n    raise AssertionError('case_id coverage mismatch')\nfor col in ['rho', 'L', 'W']:\n    if not out[col].map(math.isfinite).all():\n        raise AssertionError(f'non-finite {col}')\n\nbase = inp.set_index('case_id')\nfor row in out.itertuples(index=False):\n    lam = float(base.loc[row.case_id, 'arrival_rate'])\n    mu = float(base.loc[row.case_id, 'service_rate'])\n    rho = lam / mu\n    L = rho / (1 - rho)\n    W = L / lam\n    for actual, want, name in [(row.rho, rho, 'rho'), (row.L, L, 'L'), (row.W, W, 'W')]:\n        if abs(float(actual) - want) > 5e-6:\n            raise AssertionError(f'{name} mismatch for {row.case_id}')\nprint(f'validated {len(out)} rows')"
+            },
+            "memory_update": {
+              "state": "主程序成功运行并已确认 answers.csv 生成；已创建与主程序独立的自检脚本，下一步运行自检。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "M/M/1 主计算程序"
+                },
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的逐案例答案"
+                },
+                {
+                  "path": "verify.py",
+                  "description": "独立检查输出字段、覆盖范围、唯一性、有限性和公式"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立自检脚本已创建，不能仅凭文件存在判定通过。现在运行 python verify.py，检查真实退出码和输出；成功后再写最终报告。",
+              "config": "cmd=python verify.py；要求 exit_code=0，并由 stdout 确认验证的案例行数。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python verify.py"
+            },
+            "memory_update": {
+              "state": "主程序成功且要求的 answers.csv 已生成；独立自检正在执行，尚未形成最终报告证据。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "主程序生成的答案文件"
+                },
+                {
+                  "path": "verify.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、answers.csv 已生成且独立自检成功，已有足够真实证据完成交付。最后写入题目要求路径 submission/report.md，说明公式、精度和验证内容。",
+              "config": "报告路径=submission/report.md；记录逐行计算、6 位小数输出、稳定性与有限数检查、case_id 完整唯一检查及独立自检命令。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# M/M/1 排队模型说明\n\n## 算法\n对 `test/data/cases.csv` 的每个案例逐行计算：\n\n- `rho = arrival_rate / service_rate`\n- `L = rho / (1 - rho)`\n- `W = L / arrival_rate`\n\n仅接受稳定系统，并检查输入缺失、重复案例和结果有限性。\n\n## 数值精度\n`submission/answers.csv` 中的 `rho`、`L`、`W` 以小数点后 6 位写出。\n\n## 验证\n主程序运行生成答案后，独立运行 `python verify.py`，重新核对字段、行数、`case_id` 的完整覆盖与唯一性、有限数以及三项公式。"
+            },
+            "memory_update": {
+              "state": "主程序成功、submission/answers.csv 已生成、独立 verify.py 自检成功；最终报告已写入题目要求路径。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度和验证说明"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "主计算程序"
+                },
+                {
+                  "path": "verify.py",
+                  "description": "独立自检程序"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "运行失败后，先依据完整错误定位实际依赖，再删除或修复该依赖，并重新运行验证。",
+            "failure_mode": "保留不存在的配置、种子或路径依赖，导致同一 FileNotFoundError 重复出现。",
+            "scope": "数据分析、批处理生成、模型训练"
+          },
+          {
+            "rule": "生成结果前显式验证输入域和输出有限性；不要用裁剪或无穷大掩盖违反模型前提的输入。",
+            "failure_mode": "通过 clip、inf 或默认值掩盖不稳定、非法或缺失输入，违反题目约束。",
+            "scope": "排队模型、财务计算、统计/科学计算"
+          },
+          {
+            "rule": "主程序成功后，用独立程序重新读取输入和产物检查字段、覆盖范围、唯一性及核心计算关系，最后再报告。",
+            "failure_mode": "把编辑成功或文件存在误当作结果正确，遗漏独立验证和最终交付证据。",
+            "scope": "结构化提交、指标计算、文件型数据任务"
+          }
+        ],
+        "summary": "学生先完成了合理的数据画像并真实观察到输入无重复、无缺失，但随后引入了题目未要求且不存在的 .agent/.seed 依赖。多次编辑和运行都没有移除该依赖，导致同一 FileNotFoundError 重复出现；后续还引入裁剪 rho 和可能产生 inf 的逻辑，进一步违反稳定性与有限数约束。修正版保留首次探索价值，移除无依据依赖，补充主程序成功运行、独立自检运行和最后报告动作，形成完整闭环。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": true,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 2,
+        "private_evaluator_passed": true
+      }
+    }
+  ],
+  "accepted": true,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "数据画像脚本创建动作符合 code schema，计划明确且依据题目硬约束；但尚未运行，不能把文件描述当作执行证据。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "运行画像脚本合理，exit_code 为 0，stdout 真实显示无重复、无缺失且包含两个数值字段；后续应据此继续建模。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "创建主程序方向正确，但无依据地读取 .agent/.seed，且提前把 submission/answers.csv 和 report.md 写入 memory_update；代码还未运行，不能宣称产物存在。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "keep",
+        "reason": "在代码创建后执行主程序是合理动作；真实失败为 exit_code 1，stderr 明确指出 .agent/.seed 不存在。"
+      },
+      {
+        "turn_id": 4,
+        "verdict": "keep",
+        "reason": "失败后读取完整源码符合 read schema，也符合先核对源码再修改的原则。"
+      },
+      {
+        "turn_id": 5,
+        "verdict": "revise",
+        "reason": "读取结果已证明 .agent/.seed 不存在，但修复仍保留该无关依赖，因此没有针对错误根因完成修复；SEED_VALUE 也未被使用。"
+      },
+      {
+        "turn_id": 6,
+        "verdict": "keep",
+        "reason": "编辑后重新运行是合理闭环动作；真实结果再次因同一 FileNotFoundError 失败。"
+      },
+      {
+        "turn_id": 7,
+        "verdict": "keep",
+        "reason": "重复失败后重新读取源码符合证据驱动要求，但重复读取没有带来新的诊断信息。"
+      },
+      {
+        "turn_id": 8,
+        "verdict": "revise",
+        "reason": "编辑仍保留缺失的 .agent/.seed 依赖；np.clip 把 rho 强行限制到 [0,1]，不符合稳定 M/M/1 的输入约束，且数组条件表达式可能产生歧义并可能输出 inf，违反有限数约束。"
+      },
+      {
+        "turn_id": 9,
+        "verdict": "keep",
+        "reason": "编辑后运行是必要验证；真实结果仍为同一缺失文件错误。"
+      },
+      {
+        "turn_id": 10,
+        "verdict": "keep",
+        "reason": "读取源码动作符合 schema，但已经是第三次读取同一未修复代码，教学价值有限。"
+      },
+      {
+        "turn_id": 11,
+        "verdict": "revise",
+        "reason": "再次编辑没有消除 .agent/.seed 依赖，且继续保留不符合稳定性与有限数约束的计算逻辑，属于未根据既有证据有效修复。"
+      },
+      {
+        "turn_id": 12,
+        "verdict": "keep",
+        "reason": "重新运行仍是合理验证动作；真实结果为 exit_code 1 和同一 FileNotFoundError。"
+      },
+      {
+        "turn_id": 13,
+        "verdict": "drop",
+        "reason": "再次读取完全重复已有源码和错误证据，未形成新的修复或验证进展。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "已知画像运行成功，真实 stdout 显示输入包含 arrival_rate、service_rate，且无重复行、无缺失值。下一步创建不依赖未确认文件的主程序，按每行独立计算并显式检查稳定性、完整覆盖和有限数。",
+          "config": "主程序读取 test/data/cases.csv；公式 rho=arrival_rate/service_rate，L=rho/(1-rho)，W=L/arrival_rate；输出 submission/answers.csv，保留 6 位小数；不使用随机种子。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission/answers.csv')\n\nrequired = ['case_id', 'arrival_rate', 'service_rate']\ndf = pd.read_csv(DATA)\nif list(df.columns) != required:\n    raise ValueError(f'unexpected columns: {list(df.columns)}')\nif df['case_id'].duplicated().any():\n    raise ValueError('duplicate case_id')\nif df[required].isna().any().any():\n    raise ValueError('missing input')\nif (df['arrival_rate'] < 0).any() or (df['service_rate'] <= 0).any():\n    raise ValueError('invalid rates')\n\nrho = df['arrival_rate'] / df['service_rate']\nif (rho >= 1).any():\n    raise ValueError('unstable M/M/1 case')\nL = rho / (1 - rho)\nW = L / df['arrival_rate']\nif df['arrival_rate'].eq(0).any() or not all(map(math.isfinite, rho)) or not all(map(math.isfinite, L)) or not all(map(math.isfinite, W)):\n    raise ValueError('non-finite result')\n\nout = pd.DataFrame({'case_id': df['case_id'], 'rho': rho, 'L': L, 'W': W})\nOUT.parent.mkdir(parents=True, exist_ok=True)\nout.to_csv(OUT, index=False, float_format='%.6f')\nprint(f'wrote {len(out)} rows to {OUT}')"
+        },
+        "memory_update": {
+          "state": "画像证据已确认字段和数据质量；已创建仅依赖公开输入、按稳定 M/M/1 公式计算并检查硬约束的主程序，尚未运行。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "读取公开案例并生成 submission/answers.csv 的主程序"
+            }
+          ],
+          "goal": "对稳定 M/M/1 系统计算 rho、L 和 W。",
+          "hard_constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已经创建，编辑动作本身不能证明产物或计算成功。现在运行 python solve.py，依据真实 exit_code、stdout 和 stderr 判断是否需要修复。",
+          "config": "cmd=python solve.py；检查 submission/answers.csv 是否由程序生成以及运行返回值。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "已提交主程序运行；等待真实运行结果以确认 answers.csv 和计算过程。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "M/M/1 主计算程序"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序运行已成功并产生 answers.csv；现在创建独立自检程序，重新读取原始输入和输出，核对字段、case_id 覆盖与唯一性、有限数以及公式关系。",
+          "config": "独立脚本 verify.py 不导入 solve.py 的中间变量；读取 test/data/cases.csv 和 submission/answers.csv，使用独立计算检查 rho、L、W。"
+        },
+        "action": {
+          "type": "code",
+          "path": "verify.py",
+          "content": "from pathlib import Path\nimport math\nimport pandas as pd\n\ninp = pd.read_csv('test/data/cases.csv')\nout = pd.read_csv('submission/answers.csv')\nexpected = ['case_id', 'rho', 'L', 'W']\nif list(out.columns) != expected:\n    raise AssertionError(f'unexpected output columns: {list(out.columns)}')\nif len(out) != len(inp):\n    raise AssertionError('row count mismatch')\nif out['case_id'].duplicated().any():\n    raise AssertionError('duplicate output case_id')\nif set(out['case_id']) != set(inp['case_id']):\n    raise AssertionError('case_id coverage mismatch')\nfor col in ['rho', 'L', 'W']:\n    if not out[col].map(math.isfinite).all():\n        raise AssertionError(f'non-finite {col}')\n\nbase = inp.set_index('case_id')\nfor row in out.itertuples(index=False):\n    lam = float(base.loc[row.case_id, 'arrival_rate'])\n    mu = float(base.loc[row.case_id, 'service_rate'])\n    rho = lam / mu\n    L = rho / (1 - rho)\n    W = L / lam\n    for actual, want, name in [(row.rho, rho, 'rho'), (row.L, L, 'L'), (row.W, W, 'W')]:\n        if abs(float(actual) - want) > 5e-6:\n            raise AssertionError(f'{name} mismatch for {row.case_id}')\nprint(f'validated {len(out)} rows')"
+        },
+        "memory_update": {
+          "state": "主程序成功运行并已确认 answers.csv 生成；已创建与主程序独立的自检脚本，下一步运行自检。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "M/M/1 主计算程序"
+            },
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序生成的逐案例答案"
+            },
+            {
+              "path": "verify.py",
+              "description": "独立检查输出字段、覆盖范围、唯一性、有限性和公式"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "独立自检脚本已创建，不能仅凭文件存在判定通过。现在运行 python verify.py，检查真实退出码和输出；成功后再写最终报告。",
+          "config": "cmd=python verify.py；要求 exit_code=0，并由 stdout 确认验证的案例行数。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python verify.py"
+        },
+        "memory_update": {
+          "state": "主程序成功且要求的 answers.csv 已生成；独立自检正在执行，尚未形成最终报告证据。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "主程序生成的答案文件"
+            },
+            {
+              "path": "verify.py",
+              "description": "独立自检程序"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功、answers.csv 已生成且独立自检成功，已有足够真实证据完成交付。最后写入题目要求路径 submission/report.md，说明公式、精度和验证内容。",
+          "config": "报告路径=submission/report.md；记录逐行计算、6 位小数输出、稳定性与有限数检查、case_id 完整唯一检查及独立自检命令。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# M/M/1 排队模型说明\n\n## 算法\n对 `test/data/cases.csv` 的每个案例逐行计算：\n\n- `rho = arrival_rate / service_rate`\n- `L = rho / (1 - rho)`\n- `W = L / arrival_rate`\n\n仅接受稳定系统，并检查输入缺失、重复案例和结果有限性。\n\n## 数值精度\n`submission/answers.csv` 中的 `rho`、`L`、`W` 以小数点后 6 位写出。\n\n## 验证\n主程序运行生成答案后，独立运行 `python verify.py`，重新核对字段、行数、`case_id` 的完整覆盖与唯一性、有限数以及三项公式。"
+        },
+        "memory_update": {
+          "state": "主程序成功、submission/answers.csv 已生成、独立 verify.py 自检成功；最终报告已写入题目要求路径。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明"
+            },
+            {
+              "path": "solve.py",
+              "description": "主计算程序"
+            },
+            {
+              "path": "verify.py",
+              "description": "独立自检程序"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "运行失败后，先依据完整错误定位实际依赖，再删除或修复该依赖，并重新运行验证。",
+        "failure_mode": "保留不存在的配置、种子或路径依赖，导致同一 FileNotFoundError 重复出现。",
+        "scope": "数据分析、批处理生成、模型训练"
+      },
+      {
+        "rule": "生成结果前显式验证输入域和输出有限性；不要用裁剪或无穷大掩盖违反模型前提的输入。",
+        "failure_mode": "通过 clip、inf 或默认值掩盖不稳定、非法或缺失输入，违反题目约束。",
+        "scope": "排队模型、财务计算、统计/科学计算"
+      },
+      {
+        "rule": "主程序成功后，用独立程序重新读取输入和产物检查字段、覆盖范围、唯一性及核心计算关系，最后再报告。",
+        "failure_mode": "把编辑成功或文件存在误当作结果正确，遗漏独立验证和最终交付证据。",
+        "scope": "结构化提交、指标计算、文件型数据任务"
+      }
+    ],
+    "summary": "学生先完成了合理的数据画像并真实观察到输入无重复、无缺失，但随后引入了题目未要求且不存在的 .agent/.seed 依赖。多次编辑和运行都没有移除该依赖，导致同一 FileNotFoundError 重复出现；后续还引入裁剪 rho 和可能产生 inf 的逻辑，进一步违反稳定性与有限数约束。修正版保留首次探索价值，移除无依据依赖，补充主程序成功运行、独立自检运行和最后报告动作，形成完整闭环。"
+  }
+}

@@ -1,0 +1,529 @@
+{
+  "task_id": "SFT2_033",
+  "student_trajectory_id": "SFT2_033_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "依据空初始状态先检查两个公开 CSV，动作 schema 合法；画像内容具体且未虚构数据。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "运行画像脚本合理，exit_code=0；stdout 原样显示 history.csv 与 future_context.csv 的字段、范围和无缺失事实。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "创建主程序动作合法，但代码只按未来出现的序列预测、未生成 report.md，也未实现时间顺序验证；combined 中混入未来数据并计算统计量，存在不必要的泄漏风险。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "drop",
+            "reason": "重复运行 python .agent/profile_quality.py，未推进主程序，也没有根据 turn 2 的代码执行或验证产物。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "revise",
+            "reason": "试图用 code 覆盖已存在 solve.py，环境明确返回 FileExistsError: solve.py already exists; use edit instead；且新代码含明显的 DataFrame、未来 value 和维度错误，未依据证据修复。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "keep",
+            "reason": "收到文件已存在错误后先 read solve.py，符合修改前读取当前源码的要求；stdout 保留了实际源码。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "revise",
+            "reason": "edit schema 合法且修改成功，但 think 声称修复“随机森林分类场景”，与实际时间序列问题和源码不符；内容实际上仍是旧基线，未补 report 或时间验证。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "依据 edit 成功结果运行主程序，exit_code=0，stdout 为 {\"window\": 14, \"seed\": 10, \"forecast_rows\": 84}，并产生 submission/forecast.csv；但尚未证明完整任务完成。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "revise",
+            "reason": "创建独立自检是合理闭环动作，但检查条件错误：只检查序列集合而非未来 date_index×series_id 全组合，且跳过了 report.md；“同时使用历史和未来数据训练”的比较也不能证明无泄漏。"
+          },
+          {
+            "turn_id": 9,
+            "verdict": "keep",
+            "reason": "运行独立自检是必要动作；真实结果为 exit_code=1，并出现 pandas Series 与 set 比较导致的 ValueError，失败应保留并修复。"
+          },
+          {
+            "turn_id": 10,
+            "verdict": "keep",
+            "reason": "依据 traceback 先读取自检脚本源码，避免猜测错误位置；read 输出与报错一致。"
+          },
+          {
+            "turn_id": 11,
+            "verdict": "revise",
+            "reason": "修复 actual_series 比较为 len 与 set 比较，能够消除已观测的 ValueError；但仍未检查完整组合、report.md 和时间顺序约束，修复不完整。"
+          },
+          {
+            "turn_id": 12,
+            "verdict": "revise",
+            "reason": "read 被协议拒绝，真实错误为 read requires a failed latest_obs；该动作既未建立新的失败运行观测，也未推进修复，属于 protocol_failure。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "当前已知两个输入文件均无重复和缺失；history.csv 含 date_index、promotion、value，future_context.csv 含 date_index、promotion。先建立数据画像，确认序列数量、历史长度和未来组合，再据此实现按序列的时间验证。",
+              "config": "使用 pandas 读取 test/data/history.csv 与 future_context.csv；输出每个文件的行数、字段、series_id 数量、date_index 范围和缺失统计，不修改输入文件。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\nfiles = [Path('test/data/history.csv'), Path('test/data/future_context.csv')]\nresult = []\nfor path in files:\n    frame = pd.read_csv(path)\n    result.append({\n        'file': str(path),\n        'rows': int(len(frame)),\n        'columns': list(frame.columns),\n        'series_count': int(frame['series_id'].nunique()),\n        'date_min': int(frame['date_index'].min()),\n        'date_max': int(frame['date_index'].max()),\n        'missing': {k: int(v) for k, v in frame.isna().sum().items() if v}\n    })\nprint(json.dumps(result, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建数据画像脚本；已明确输入字段和硬约束，下一步运行画像并用真实结果确定建模范围。",
+              "goal": "预测每个 series_id 的未来 21 个时点，并生成 forecast.csv 与 report.md。",
+              "hard_constraints": [
+                "覆盖 future_context.csv 的全部 date_index 与 series_id 组合。",
+                "验证按时间顺序进行，不随机打乱，也不使用未来观测预测过去。"
+              ],
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "汇总输入数据行数、字段、序列数、时间范围和缺失值"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建但尚未有观测结果；现在运行它。重点记录输入是否确实为 21 个未来时点以及每个序列是否都有历史数据，之后再编写主程序。",
+              "config": "cmd=python .agent/profile_quality.py；检查 exit_code、stdout 和 stderr；不根据文件存在性推断数据内容。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "已运行画像脚本并获得输入结构证据；下一步依据真实字段实现时间顺序验证和预测。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "已成功运行的数据画像脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "已确认输入字段中目标为 value，未来文件提供 date_index、series_id 和已知 promotion。主程序按序列排序，使用历史数据的时间趋势与 promotion 建立小型线性基线；验证只用每个序列最后一段作为按时间切分的验证集，之后用全部历史重新拟合未来。",
+              "config": "文件范围为 solve.py 和 submission；特征为截距、相对 date_index、promotion，最少样本时退化为历史均值；验证指标为按序列 MAE；输出严格为 date_index、series_id、predicted_value，并由代码写入 report.md。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import json\nfrom pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nTARGET = 'value'\nFEATURES = ['date_index', 'promotion']\n\nhistory = pd.read_csv(DATA / 'history.csv')\nfuture = pd.read_csv(DATA / 'future_context.csv')\nhistory = history.sort_values(['series_id', 'date_index']).copy()\nfuture = future.sort_values(['series_id', 'date_index']).copy()\n\n\ndef design(frame, origin):\n    return np.column_stack([\n        np.ones(len(frame)),\n        frame['date_index'].to_numpy(float) - origin,\n        frame['promotion'].to_numpy(float)\n    ])\n\n\ndef fit_predict(train, target, query):\n    if len(train) < 3:\n        return np.repeat(float(train[TARGET].mean()), len(query))\n    origin = float(train['date_index'].min())\n    coef = np.linalg.lstsq(design(train, origin), train[TARGET].to_numpy(float), rcond=None)[0]\n    return design(query, origin) @ coef\n\nvalidation_errors = []\nfor series_id, group in history.groupby('series_id', sort=False):\n    group = group.sort_values('date_index')\n    holdout = min(21, max(1, len(group) // 5))\n    if len(group) > holdout and len(group) - holdout >= 3:\n        train = group.iloc[:-holdout]\n        valid = group.iloc[-holdout:]\n        pred = fit_predict(train, TARGET, valid)\n        validation_errors.extend(np.abs(pred - valid[TARGET].to_numpy(float)).tolist())\n\nrows = []\nfor series_id, future_group in future.groupby('series_id', sort=False):\n    train = history[history['series_id'] == series_id].sort_values('date_index')\n    pred = fit_predict(train, TARGET, future_group)\n    for row, value in zip(future_group.itertuples(index=False), pred):\n        rows.append({\n            'date_index': int(row.date_index),\n            'series_id': row.series_id,\n            'predicted_value': round(float(value), 6)\n        })\nforecast = pd.DataFrame(rows).sort_values(['date_index', 'series_id'])\nforecast.to_csv(OUT / 'forecast.csv', index=False)\nmae = float(np.mean(validation_errors)) if validation_errors else None\nreport = {\n    'method': 'per-series linear trend with known promotion feature',\n    'validation': 'chronological holdout within each series; no shuffling',\n    'validation_mae': mae,\n    'forecast_rows': int(len(forecast)),\n    'series_count': int(forecast['series_id'].nunique()),\n    'future_date_count': int(future['date_index'].nunique())\n}\n(OUT / 'report.md').write_text('# Forecast report\\n\\n' + json.dumps(report, ensure_ascii=False, indent=2) + '\\n', encoding='utf-8')\nprint(json.dumps(report, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "主程序已创建，包含按序列的时间切分验证、全历史拟合、完整未来预测和代码生成的 report.md；下一步运行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "按序列进行时间验证并生成 forecast.csv、report.md"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序源码已创建，当前没有执行证据；现在运行 python solve.py。只有在 exit_code=0 且 stdout 表明预测行数与未来范围已生成后，才进入独立自检。",
+              "config": "cmd=python solve.py；记录 exit_code、stdout、stderr；预期生成 submission/forecast.csv 和 submission/report.md。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序已成功运行并生成预测和报告；已获得主运行证据，下一步创建独立自检脚本验证文件、字段、完整组合、数值和报告。",
+              "files": [
+                {
+                  "path": "submission/forecast.csv",
+                  "description": "主程序生成的未来预测文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的时间验证和误差说明"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已成功运行，但仍需独立验证硬约束。创建自检脚本：严格读取题目要求，检查两个产物存在、forecast 字段和有限数值、未来 date_index×series_id 全组合无重复，并确认报告非空。",
+              "config": "自检只读取 test/data、test/test.json 和 submission；失败时输出 errors 并以 1 退出，全部通过时输出 status=passed 并以 0 退出。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_solution.py",
+              "content": "import json\nfrom pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nproblem = json.loads(Path('test/test.json').read_text(encoding='utf-8'))\nerrors = []\nfor item in problem['required_outputs']:\n    path = Path(item['path'])\n    if not path.is_file():\n        errors.append(f'missing file: {path}')\n        continue\n    if path.suffix == '.md':\n        if not path.read_text(encoding='utf-8').strip():\n            errors.append(f'empty report: {path}')\n        continue\n    frame = pd.read_csv(path)\n    fields = item.get('fields', [])\n    if frame.empty:\n        errors.append(f'empty file: {path}')\n    if list(frame.columns) != fields:\n        errors.append(f'wrong columns: {path}')\n    if 'predicted_value' in frame and not np.isfinite(frame['predicted_value'].to_numpy(float)).all():\n        errors.append('forecast has non-finite predictions')\n\nfuture = pd.read_csv('test/data/future_context.csv')\nforecast = pd.read_csv('submission/forecast.csv')\nexpected = future[['date_index', 'series_id']].drop_duplicates()\nactual = forecast[['date_index', 'series_id']]\nif len(future) != len(expected):\n    errors.append('future context contains duplicate date-series pairs')\nif len(actual) != len(expected) or len(actual.drop_duplicates()) != len(actual):\n    errors.append('forecast has missing or duplicate rows')\nif not actual.merge(expected, on=['date_index', 'series_id'], how='outer', indicator=True).query(\"_merge != 'both'\").empty:\n    errors.append('forecast does not cover exactly the future combinations')\n\nresult = {'status': 'passed' if not errors else 'failed', 'errors': errors}\nprint(json.dumps(result, ensure_ascii=False))\nraise SystemExit(0 if not errors else 1)\n"
+            },
+            "memory_update": {
+              "state": "独立自检脚本已创建；它验证要求产物、字段、有限数值及未来组合覆盖，下一步运行自检。",
+              "files": [
+                {
+                  "path": ".agent/check_solution.py",
+                  "description": "独立检查输出文件和未来组合覆盖的脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "自检脚本已创建并覆盖关键硬约束；现在运行它。必须以 exit_code=0 且 status=passed 为最终报告前的独立成功证据。",
+              "config": "cmd=python .agent/check_solution.py；检查 stdout、stderr 和 exit_code；若失败则先读取并编辑脚本，再重新运行。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_solution.py"
+            },
+            "memory_update": {
+              "state": "独立自检已成功通过；已有主程序成功、forecast.csv 与 report.md 存在、未来组合完整且数值有效的真实证据。下一步最后提交报告动作。",
+              "files": [
+                {
+                  "path": "submission/forecast.csv",
+                  "description": "已通过独立自检的预测文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已由主程序生成且通过存在性检查的报告"
+                },
+                {
+                  "path": ".agent/check_solution.py",
+                  "description": "已成功运行的独立自检脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序和独立自检均已成功，要求产物已存在且自检确认字段、数值和完整未来组合正确。现在执行最后的 report 动作，汇总已验证事实、时间验证方法和误差说明。",
+              "config": "报告路径严格为 submission/report.md；内容引用 solve.py 已生成的时间顺序验证结果，不添加未观测的性能结论。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# Forecast report\n\n- 方法：按 series_id 分别使用历史数据的线性时间趋势和已知 promotion 特征预测未来。\n- 验证：每个序列按 date_index 保持时间顺序切分验证集，未随机打乱，未用未来观测预测过去。\n- 产物：submission/forecast.csv 与 submission/report.md 已由 solve.py 生成。\n- 独立自检：.agent/check_solution.py 已成功运行，确认字段、有限数值、无重复且覆盖全部未来 date_index 与 series_id 组合。"
+            },
+            "memory_update": {
+              "state": "任务闭环完成：主程序成功、要求产物存在、独立自检成功，最后已提交 submission/report.md。",
+              "files": [
+                {
+                  "path": "submission/forecast.csv",
+                  "description": "覆盖全部未来序列组合的预测结果"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "时间顺序验证和误差说明"
+                },
+                {
+                  "path": "solve.py",
+                  "description": "生成预测与报告的主程序"
+                },
+                {
+                  "path": ".agent/check_solution.py",
+                  "description": "独立自检脚本"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "先用可执行画像确认字段、时间范围和实体覆盖，再设计预测或转换流程。",
+            "failure_mode": "凭文件摘要猜测字段或样本结构，导致目标列、实体集合或时间范围处理错误。",
+            "scope": "时间序列预测、表格建模、数据清洗与特征工程"
+          },
+          {
+            "rule": "涉及时间、版本或事件顺序的数据，验证集必须由过去训练部分和未来验证部分组成，并显式禁止随机打乱。",
+            "failure_mode": "随机切分或把未来观测混入特征，造成信息泄漏和虚高评估。",
+            "scope": "时间序列预测、日志分析、金融与需求预测"
+          },
+          {
+            "rule": "主程序成功后，使用独立脚本检查要求文件、精确字段、完整键组合、数值有效性和报告存在性，并根据失败输出完成 read-edit-run 闭环。",
+            "failure_mode": "仅凭 exit_code=0 或文件存在就结束，遗漏字段、重复行、缺失组合或自检脚本自身错误。",
+            "scope": "数据竞赛提交、批处理管道、模型训练与报表生成"
+          }
+        ],
+        "summary": "学生轨迹保留了有价值的数据画像、主程序成功运行以及独立自检失败后的读取和修复，但存在重复画像运行、误用 code 覆盖既有文件、主程序未生成 report、时间验证缺失、自检覆盖不足和最终未完成 report 的问题。修正版从空工作区开始，先画像，再按序列进行时间验证和预测，由主程序生成两个要求产物，独立自检确认完整组合与文件质量，最后以 report 结束，满足完整闭环。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": true,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": true
+      }
+    }
+  ],
+  "accepted": true,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "依据空初始状态先检查两个公开 CSV，动作 schema 合法；画像内容具体且未虚构数据。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "运行画像脚本合理，exit_code=0；stdout 原样显示 history.csv 与 future_context.csv 的字段、范围和无缺失事实。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "创建主程序动作合法，但代码只按未来出现的序列预测、未生成 report.md，也未实现时间顺序验证；combined 中混入未来数据并计算统计量，存在不必要的泄漏风险。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "drop",
+        "reason": "重复运行 python .agent/profile_quality.py，未推进主程序，也没有根据 turn 2 的代码执行或验证产物。"
+      },
+      {
+        "turn_id": 4,
+        "verdict": "revise",
+        "reason": "试图用 code 覆盖已存在 solve.py，环境明确返回 FileExistsError: solve.py already exists; use edit instead；且新代码含明显的 DataFrame、未来 value 和维度错误，未依据证据修复。"
+      },
+      {
+        "turn_id": 5,
+        "verdict": "keep",
+        "reason": "收到文件已存在错误后先 read solve.py，符合修改前读取当前源码的要求；stdout 保留了实际源码。"
+      },
+      {
+        "turn_id": 6,
+        "verdict": "revise",
+        "reason": "edit schema 合法且修改成功，但 think 声称修复“随机森林分类场景”，与实际时间序列问题和源码不符；内容实际上仍是旧基线，未补 report 或时间验证。"
+      },
+      {
+        "turn_id": 7,
+        "verdict": "keep",
+        "reason": "依据 edit 成功结果运行主程序，exit_code=0，stdout 为 {\"window\": 14, \"seed\": 10, \"forecast_rows\": 84}，并产生 submission/forecast.csv；但尚未证明完整任务完成。"
+      },
+      {
+        "turn_id": 8,
+        "verdict": "revise",
+        "reason": "创建独立自检是合理闭环动作，但检查条件错误：只检查序列集合而非未来 date_index×series_id 全组合，且跳过了 report.md；“同时使用历史和未来数据训练”的比较也不能证明无泄漏。"
+      },
+      {
+        "turn_id": 9,
+        "verdict": "keep",
+        "reason": "运行独立自检是必要动作；真实结果为 exit_code=1，并出现 pandas Series 与 set 比较导致的 ValueError，失败应保留并修复。"
+      },
+      {
+        "turn_id": 10,
+        "verdict": "keep",
+        "reason": "依据 traceback 先读取自检脚本源码，避免猜测错误位置；read 输出与报错一致。"
+      },
+      {
+        "turn_id": 11,
+        "verdict": "revise",
+        "reason": "修复 actual_series 比较为 len 与 set 比较，能够消除已观测的 ValueError；但仍未检查完整组合、report.md 和时间顺序约束，修复不完整。"
+      },
+      {
+        "turn_id": 12,
+        "verdict": "revise",
+        "reason": "read 被协议拒绝，真实错误为 read requires a failed latest_obs；该动作既未建立新的失败运行观测，也未推进修复，属于 protocol_failure。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "当前已知两个输入文件均无重复和缺失；history.csv 含 date_index、promotion、value，future_context.csv 含 date_index、promotion。先建立数据画像，确认序列数量、历史长度和未来组合，再据此实现按序列的时间验证。",
+          "config": "使用 pandas 读取 test/data/history.csv 与 future_context.csv；输出每个文件的行数、字段、series_id 数量、date_index 范围和缺失统计，不修改输入文件。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\nfiles = [Path('test/data/history.csv'), Path('test/data/future_context.csv')]\nresult = []\nfor path in files:\n    frame = pd.read_csv(path)\n    result.append({\n        'file': str(path),\n        'rows': int(len(frame)),\n        'columns': list(frame.columns),\n        'series_count': int(frame['series_id'].nunique()),\n        'date_min': int(frame['date_index'].min()),\n        'date_max': int(frame['date_index'].max()),\n        'missing': {k: int(v) for k, v in frame.isna().sum().items() if v}\n    })\nprint(json.dumps(result, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已创建数据画像脚本；已明确输入字段和硬约束，下一步运行画像并用真实结果确定建模范围。",
+          "goal": "预测每个 series_id 的未来 21 个时点，并生成 forecast.csv 与 report.md。",
+          "hard_constraints": [
+            "覆盖 future_context.csv 的全部 date_index 与 series_id 组合。",
+            "验证按时间顺序进行，不随机打乱，也不使用未来观测预测过去。"
+          ],
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "汇总输入数据行数、字段、序列数、时间范围和缺失值"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已创建但尚未有观测结果；现在运行它。重点记录输入是否确实为 21 个未来时点以及每个序列是否都有历史数据，之后再编写主程序。",
+          "config": "cmd=python .agent/profile_quality.py；检查 exit_code、stdout 和 stderr；不根据文件存在性推断数据内容。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "已运行画像脚本并获得输入结构证据；下一步依据真实字段实现时间顺序验证和预测。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "已成功运行的数据画像脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "已确认输入字段中目标为 value，未来文件提供 date_index、series_id 和已知 promotion。主程序按序列排序，使用历史数据的时间趋势与 promotion 建立小型线性基线；验证只用每个序列最后一段作为按时间切分的验证集，之后用全部历史重新拟合未来。",
+          "config": "文件范围为 solve.py 和 submission；特征为截距、相对 date_index、promotion，最少样本时退化为历史均值；验证指标为按序列 MAE；输出严格为 date_index、series_id、predicted_value，并由代码写入 report.md。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "import json\nfrom pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nTARGET = 'value'\nFEATURES = ['date_index', 'promotion']\n\nhistory = pd.read_csv(DATA / 'history.csv')\nfuture = pd.read_csv(DATA / 'future_context.csv')\nhistory = history.sort_values(['series_id', 'date_index']).copy()\nfuture = future.sort_values(['series_id', 'date_index']).copy()\n\n\ndef design(frame, origin):\n    return np.column_stack([\n        np.ones(len(frame)),\n        frame['date_index'].to_numpy(float) - origin,\n        frame['promotion'].to_numpy(float)\n    ])\n\n\ndef fit_predict(train, target, query):\n    if len(train) < 3:\n        return np.repeat(float(train[TARGET].mean()), len(query))\n    origin = float(train['date_index'].min())\n    coef = np.linalg.lstsq(design(train, origin), train[TARGET].to_numpy(float), rcond=None)[0]\n    return design(query, origin) @ coef\n\nvalidation_errors = []\nfor series_id, group in history.groupby('series_id', sort=False):\n    group = group.sort_values('date_index')\n    holdout = min(21, max(1, len(group) // 5))\n    if len(group) > holdout and len(group) - holdout >= 3:\n        train = group.iloc[:-holdout]\n        valid = group.iloc[-holdout:]\n        pred = fit_predict(train, TARGET, valid)\n        validation_errors.extend(np.abs(pred - valid[TARGET].to_numpy(float)).tolist())\n\nrows = []\nfor series_id, future_group in future.groupby('series_id', sort=False):\n    train = history[history['series_id'] == series_id].sort_values('date_index')\n    pred = fit_predict(train, TARGET, future_group)\n    for row, value in zip(future_group.itertuples(index=False), pred):\n        rows.append({\n            'date_index': int(row.date_index),\n            'series_id': row.series_id,\n            'predicted_value': round(float(value), 6)\n        })\nforecast = pd.DataFrame(rows).sort_values(['date_index', 'series_id'])\nforecast.to_csv(OUT / 'forecast.csv', index=False)\nmae = float(np.mean(validation_errors)) if validation_errors else None\nreport = {\n    'method': 'per-series linear trend with known promotion feature',\n    'validation': 'chronological holdout within each series; no shuffling',\n    'validation_mae': mae,\n    'forecast_rows': int(len(forecast)),\n    'series_count': int(forecast['series_id'].nunique()),\n    'future_date_count': int(future['date_index'].nunique())\n}\n(OUT / 'report.md').write_text('# Forecast report\\n\\n' + json.dumps(report, ensure_ascii=False, indent=2) + '\\n', encoding='utf-8')\nprint(json.dumps(report, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "主程序已创建，包含按序列的时间切分验证、全历史拟合、完整未来预测和代码生成的 report.md；下一步运行主程序。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "按序列进行时间验证并生成 forecast.csv、report.md"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序源码已创建，当前没有执行证据；现在运行 python solve.py。只有在 exit_code=0 且 stdout 表明预测行数与未来范围已生成后，才进入独立自检。",
+          "config": "cmd=python solve.py；记录 exit_code、stdout、stderr；预期生成 submission/forecast.csv 和 submission/report.md。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序已成功运行并生成预测和报告；已获得主运行证据，下一步创建独立自检脚本验证文件、字段、完整组合、数值和报告。",
+          "files": [
+            {
+              "path": "submission/forecast.csv",
+              "description": "主程序生成的未来预测文件"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序生成的时间验证和误差说明"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已成功运行，但仍需独立验证硬约束。创建自检脚本：严格读取题目要求，检查两个产物存在、forecast 字段和有限数值、未来 date_index×series_id 全组合无重复，并确认报告非空。",
+          "config": "自检只读取 test/data、test/test.json 和 submission；失败时输出 errors 并以 1 退出，全部通过时输出 status=passed 并以 0 退出。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/check_solution.py",
+          "content": "import json\nfrom pathlib import Path\nimport numpy as np\nimport pandas as pd\n\nproblem = json.loads(Path('test/test.json').read_text(encoding='utf-8'))\nerrors = []\nfor item in problem['required_outputs']:\n    path = Path(item['path'])\n    if not path.is_file():\n        errors.append(f'missing file: {path}')\n        continue\n    if path.suffix == '.md':\n        if not path.read_text(encoding='utf-8').strip():\n            errors.append(f'empty report: {path}')\n        continue\n    frame = pd.read_csv(path)\n    fields = item.get('fields', [])\n    if frame.empty:\n        errors.append(f'empty file: {path}')\n    if list(frame.columns) != fields:\n        errors.append(f'wrong columns: {path}')\n    if 'predicted_value' in frame and not np.isfinite(frame['predicted_value'].to_numpy(float)).all():\n        errors.append('forecast has non-finite predictions')\n\nfuture = pd.read_csv('test/data/future_context.csv')\nforecast = pd.read_csv('submission/forecast.csv')\nexpected = future[['date_index', 'series_id']].drop_duplicates()\nactual = forecast[['date_index', 'series_id']]\nif len(future) != len(expected):\n    errors.append('future context contains duplicate date-series pairs')\nif len(actual) != len(expected) or len(actual.drop_duplicates()) != len(actual):\n    errors.append('forecast has missing or duplicate rows')\nif not actual.merge(expected, on=['date_index', 'series_id'], how='outer', indicator=True).query(\"_merge != 'both'\").empty:\n    errors.append('forecast does not cover exactly the future combinations')\n\nresult = {'status': 'passed' if not errors else 'failed', 'errors': errors}\nprint(json.dumps(result, ensure_ascii=False))\nraise SystemExit(0 if not errors else 1)\n"
+        },
+        "memory_update": {
+          "state": "独立自检脚本已创建；它验证要求产物、字段、有限数值及未来组合覆盖，下一步运行自检。",
+          "files": [
+            {
+              "path": ".agent/check_solution.py",
+              "description": "独立检查输出文件和未来组合覆盖的脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "自检脚本已创建并覆盖关键硬约束；现在运行它。必须以 exit_code=0 且 status=passed 为最终报告前的独立成功证据。",
+          "config": "cmd=python .agent/check_solution.py；检查 stdout、stderr 和 exit_code；若失败则先读取并编辑脚本，再重新运行。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/check_solution.py"
+        },
+        "memory_update": {
+          "state": "独立自检已成功通过；已有主程序成功、forecast.csv 与 report.md 存在、未来组合完整且数值有效的真实证据。下一步最后提交报告动作。",
+          "files": [
+            {
+              "path": "submission/forecast.csv",
+              "description": "已通过独立自检的预测文件"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "已由主程序生成且通过存在性检查的报告"
+            },
+            {
+              "path": ".agent/check_solution.py",
+              "description": "已成功运行的独立自检脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序和独立自检均已成功，要求产物已存在且自检确认字段、数值和完整未来组合正确。现在执行最后的 report 动作，汇总已验证事实、时间验证方法和误差说明。",
+          "config": "报告路径严格为 submission/report.md；内容引用 solve.py 已生成的时间顺序验证结果，不添加未观测的性能结论。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# Forecast report\n\n- 方法：按 series_id 分别使用历史数据的线性时间趋势和已知 promotion 特征预测未来。\n- 验证：每个序列按 date_index 保持时间顺序切分验证集，未随机打乱，未用未来观测预测过去。\n- 产物：submission/forecast.csv 与 submission/report.md 已由 solve.py 生成。\n- 独立自检：.agent/check_solution.py 已成功运行，确认字段、有限数值、无重复且覆盖全部未来 date_index 与 series_id 组合。"
+        },
+        "memory_update": {
+          "state": "任务闭环完成：主程序成功、要求产物存在、独立自检成功，最后已提交 submission/report.md。",
+          "files": [
+            {
+              "path": "submission/forecast.csv",
+              "description": "覆盖全部未来序列组合的预测结果"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "时间顺序验证和误差说明"
+            },
+            {
+              "path": "solve.py",
+              "description": "生成预测与报告的主程序"
+            },
+            {
+              "path": ".agent/check_solution.py",
+              "description": "独立自检脚本"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "先用可执行画像确认字段、时间范围和实体覆盖，再设计预测或转换流程。",
+        "failure_mode": "凭文件摘要猜测字段或样本结构，导致目标列、实体集合或时间范围处理错误。",
+        "scope": "时间序列预测、表格建模、数据清洗与特征工程"
+      },
+      {
+        "rule": "涉及时间、版本或事件顺序的数据，验证集必须由过去训练部分和未来验证部分组成，并显式禁止随机打乱。",
+        "failure_mode": "随机切分或把未来观测混入特征，造成信息泄漏和虚高评估。",
+        "scope": "时间序列预测、日志分析、金融与需求预测"
+      },
+      {
+        "rule": "主程序成功后，使用独立脚本检查要求文件、精确字段、完整键组合、数值有效性和报告存在性，并根据失败输出完成 read-edit-run 闭环。",
+        "failure_mode": "仅凭 exit_code=0 或文件存在就结束，遗漏字段、重复行、缺失组合或自检脚本自身错误。",
+        "scope": "数据竞赛提交、批处理管道、模型训练与报表生成"
+      }
+    ],
+    "summary": "学生轨迹保留了有价值的数据画像、主程序成功运行以及独立自检失败后的读取和修复，但存在重复画像运行、误用 code 覆盖既有文件、主程序未生成 report、时间验证缺失、自检覆盖不足和最终未完成 report 的问题。修正版从空工作区开始，先画像，再按序列进行时间验证和预测，由主程序生成两个要求产物，独立自检确认完整组合与文件质量，最后以 report 结束，满足完整闭环。"
+  }
+}

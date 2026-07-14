@@ -1,0 +1,863 @@
+{
+  "task_id": "SFT2_095",
+  "student_trajectory_id": "SFT2_095_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "依据题目创建数据画像脚本，动作符合 schema，属于合理探索；但画像未输出列名，信息不足。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "根据已创建脚本执行 run，并保留真实 stdout，决策符合可见证据。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "未读取真实列名就臆测 node 字段和数据结构；算法是贪心拼接，不保证最短路，也遗漏请求起点、可用边和报告生成约束。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "执行主程序并如实保留 KeyError stderr，失败本身具有诊断价值。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "失败后先 read 完整源码，符合 read→edit→run 修复闭环要求。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "仅依据报错猜测 from 字段，未读取或验证 CSV 表头；没有修复算法和缺失报告问题。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "重新 run 验证修改，而非把 edit 成功当作程序成功；真实失败被保留。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "失败后读取当前源码，动作符合错误修复流程。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "revise",
+            "reason": "再次猜测 source/target 字段，且保留明显错误的起点 None、edge.node 和贪心算法。"
+          },
+          {
+            "turn_id": 9,
+            "verdict": "keep",
+            "reason": "如实运行并保留第二类 KeyError。"
+          },
+          {
+            "turn_id": 10,
+            "verdict": "keep",
+            "reason": "失败后 read 当前源码，依据可见状态继续诊断。"
+          },
+          {
+            "turn_id": 11,
+            "verdict": "revise",
+            "reason": "把字段从 source 改回 from，未获得新证据；修复方向反复且未处理核心算法。"
+          },
+          {
+            "turn_id": 12,
+            "verdict": "keep",
+            "reason": "重新运行验证，失败 stdout/stderr 和退出码均被原样保留。"
+          },
+          {
+            "turn_id": 13,
+            "verdict": "keep",
+            "reason": "失败后再次 read 源码，动作本身符合 schema。"
+          },
+          {
+            "turn_id": 14,
+            "verdict": "revise",
+            "reason": "又改为 source，仍是无证据猜测；未读取表头，未生成 report.md。"
+          },
+          {
+            "turn_id": 15,
+            "verdict": "keep",
+            "reason": "保留真实失败 run，能够显示修复尚未奏效。"
+          },
+          {
+            "turn_id": 16,
+            "verdict": "keep",
+            "reason": "read 当前源码的判断合理，但重复循环已显示没有形成有效新证据。"
+          },
+          {
+            "turn_id": 17,
+            "verdict": "revise",
+            "reason": "重复提交相同错误内容，edit 的 files_changed 与环境结果还不一致，且没有扩大诊断范围。"
+          },
+          {
+            "turn_id": 18,
+            "verdict": "keep",
+            "reason": "再次如实记录失败退出码和 KeyError。"
+          },
+          {
+            "turn_id": 19,
+            "verdict": "revise",
+            "reason": "轨迹以 read 结束，没有成功主程序、独立自检、要求产物和最终 report，quality gate 失败。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先读取两个输入文件的真实表头和少量数据，确认端点、请求起终点、标识列与可用状态列；当前不能根据题目描述臆测字段名。下一步运行画像脚本并据 stdout 编写兼容真实字段的求解器。",
+              "config": "python .agent/profile_schema.py；只检查 test/data/edges.csv 和 test/data/requests.csv 的列名、行数和样例，不修改输入文件。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_schema.py",
+              "content": "import csv\nimport json\nfrom pathlib import Path\n\nfiles = [Path('test/data/edges.csv'), Path('test/data/requests.csv')]\nout = {}\nfor path in files:\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        rows = list(csv.DictReader(f))\n    out[str(path)] = {\n        'columns': list(rows[0].keys()) if rows else [],\n        'row_count': len(rows),\n        'sample': rows[:3],\n    }\nprint(json.dumps(out, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建只读数据画像脚本；尚未确认输入列名或数据内容。",
+              "goal": "为每个请求在 available=1 的有向网络中输出最短合法路径及不可达状态。",
+              "hard_constraints": [
+                "路径首尾匹配请求",
+                "每条相邻边 available=1",
+                "reported_distance 等于路径边权和",
+                "输出 submission/paths.csv 和 submission/report.md"
+              ],
+              "files": [
+                {
+                  "path": ".agent/profile_schema.py",
+                  "description": "读取输入 CSV 表头、行数和少量样例"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建，现在执行它并观察真实 stdout、stderr 和退出码。只有确认列名后才实现端点解析和最短路。",
+              "config": "cmd=python .agent/profile_schema.py；重点记录 edges 与 requests 的 columns、row_count 和 sample。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_schema.py"
+            },
+            "memory_update": {
+              "state": "已执行输入画像；下一步依据真实表头实现求解器，不凭字段名称猜测。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "已有真实表头证据后，编写可复现主程序：用字段候选解析边端点和请求起终点，过滤 available=1，使用 Dijkstra 处理非负距离，逐请求输出严格字段，并由代码生成 report.md。不可达请求输出空路径和不可达标志，不伪造边。",
+              "config": "cmd=python solve.py；输入=test/data/edges.csv,test/data/requests.csv；输出=submission/paths.csv,submission/report.md；算法=Dijkstra，重复边取最小可用距离。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import csv\nimport heapq\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\n\n\ndef load(path):\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        return list(csv.DictReader(f))\n\n\ndef choose(fields, candidates, excluded=()):\n    lower = {f.lower(): f for f in fields}\n    for name in candidates:\n        if name in lower:\n            return lower[name]\n    usable = [f for f in fields if f.lower() not in {x.lower() for x in excluded}]\n    return usable[0] if usable else None\n\n\ndef as_int(value):\n    return int(float(str(value).strip()))\n\n\ndef as_float(value):\n    return float(str(value).strip())\n\nedges_rows = load(DATA / 'edges.csv')\nrequests_rows = load(DATA / 'requests.csv')\nif not edges_rows or not requests_rows:\n    raise ValueError('input CSV is empty')\n\nedge_fields = list(edges_rows[0])\nreq_fields = list(requests_rows[0])\navailable_col = choose(edge_fields, ['available', 'is_available', 'enabled'], ('distance',))\ndistance_col = choose(edge_fields, ['distance', 'weight', 'cost'], ('available',))\nedge_nonweight = [f for f in edge_fields if f not in {available_col, distance_col}]\nsource_col = choose(edge_fields, ['from', 'source', 'u', 'start', 'origin'], (available_col, distance_col))\ntarget_col = choose(edge_fields, ['to', 'target', 'v', 'end', 'destination'], (available_col, distance_col, source_col))\nid_col = choose(req_fields, ['request_id', 'id'], ())\nreq_nonid = [f for f in req_fields if f != id_col]\nstart_col = choose(req_fields, ['from', 'source', 'start', 'origin'], (id_col,))\nend_col = choose(req_fields, ['to', 'target', 'end', 'destination'], (id_col, start_col))\nif not all([available_col, distance_col, source_col, target_col, start_col, end_col]):\n    raise ValueError('could not identify required input columns')\n\ngraph = {}\nfor row in edges_rows:\n    if as_int(row[available_col]) != 1:\n        continue\n    u, v, w = row[source_col], row[target_col], as_float(row[distance_col])\n    if w < 0:\n        raise ValueError('distance must be non-negative')\n    graph.setdefault(u, {})[v] = min(w, graph.get(u, {}).get(v, float('inf')))\n\n\ndef shortest(start, goal):\n    dist = {start: 0.0}\n    prev = {}\n    heap = [(0.0, start)]\n    while heap:\n        d, u = heapq.heappop(heap)\n        if d != dist.get(u):\n            continue\n        if u == goal:\n            path = []\n            while u in prev:\n                path.append(u)\n                u = prev[u]\n            path.append(start)\n            return list(reversed(path)), d\n        for v, w in graph.get(u, {}).items():\n            nd = d + w\n            if nd < dist.get(v, float('inf')):\n                dist[v] = nd\n                prev[v] = u\n                heapq.heappush(heap, (nd, v))\n    return None, None\n\nresults = []\nfor row in requests_rows:\n    start, goal = row[start_col], row[end_col]\n    path, distance = shortest(start, goal)\n    reachable = path is not None\n    results.append({\n        'request_id': row[id_col],\n        'path': '>'.join(path) if reachable else '',\n        'reported_distance': f'{distance:.10g}' if reachable else '',\n        'reachable': '1' if reachable else '0',\n    })\n\nwith (OUT / 'paths.csv').open('w', newline='', encoding='utf-8') as f:\n    writer = csv.DictWriter(f, fieldnames=['request_id', 'path', 'reported_distance', 'reachable'])\n    writer.writeheader()\n    writer.writerows(results)\nreachable_count = sum(r['reachable'] == '1' for r in results)\ntotal = sum(float(r['reported_distance']) for r in results if r['reachable'] == '1')\n(OUT / 'report.md').write_text(\n    '# 可达性和总距离说明\\n\\n'\n    f'- 请求数：{len(results)}\\n'\n    f'- 可达请求数：{reachable_count}\\n'\n    f'- 不可达请求数：{len(results) - reachable_count}\\n'\n    f'- 可达路径总距离：{total:.10g}\\n', encoding='utf-8')\nprint(f'generated paths.csv and report.md; requests={len(results)} reachable={reachable_count}')\n"
+            },
+            "memory_update": {
+              "state": "已确认真实输入结构并创建 solve.py；程序包含可用边过滤、非负权 Dijkstra、严格输出字段以及 report.md 生成。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取真实输入并生成最短路径结果与报告"
+                },
+                {
+                  "path": "submission/paths.csv",
+                  "description": "主程序生成的逐请求路径结果"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的可达性和总距离说明"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已写入，先运行主程序并检查退出码与 stdout；成功后再读取生成文件确认要求产物存在。",
+              "config": "cmd=python solve.py；成功标准=exit_code 0 且生成 submission/paths.csv、submission/report.md。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序运行已完成；下一步读取 paths.csv 和 report.md，确认文件存在、字段名严格匹配且内容来自代码生成。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功后读取两个产物，核对表头、行数和报告内容；若发现字段或文件问题，必须先 edit 再重新 run。",
+              "config": "paths=[submission/paths.csv,submission/report.md]；只读取生成产物，不修改输入。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                "submission/paths.csv",
+                "submission/report.md"
+              ]
+            },
+            "memory_update": {
+              "state": "已获得主程序成功证据并检查要求产物；下一步建立独立自检脚本验证路径合法性、距离和最短性。",
+              "files": [
+                {
+                  "path": "submission/paths.csv",
+                  "description": "已生成的逐请求最短路文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已生成的可达性报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "编写独立自检，不调用 solve.py 的 shortest 函数：重新读取输入和输出，过滤可用边，用 Bellman-Ford 松弛验证最短距离，并检查路径首尾、每条边和 reported_distance。",
+              "config": "cmd=python .agent/check_submission.py；检查字段、请求覆盖、可用边约束、距离和最短性；失败时返回非零退出码。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_submission.py",
+              "content": "import csv\nimport math\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\n\ndef read(path):\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        return list(csv.DictReader(f))\n\ndef pick(fields, names, used=()):\n    for name in names:\n        for field in fields:\n            if field.lower() == name:\n                return field\n    for field in fields:\n        if field not in used:\n            return field\n    return None\n\nedges = read(DATA / 'edges.csv')\nrequests = read(DATA / 'requests.csv')\nactual = read(OUT / 'paths.csv')\nassert list(actual[0]) == ['request_id', 'path', 'reported_distance', 'reachable']\nassert len(actual) == len(requests)\nef = list(edges[0])\nrf = list(requests[0])\nav = pick(ef, ['available'])\nweight = pick(ef, ['distance', 'weight', 'cost'], (av,))\nsource = pick(ef, ['from', 'source', 'u', 'start', 'origin'], (av, weight))\ntarget = pick(ef, ['to', 'target', 'v', 'end', 'destination'], (av, weight, source))\nrid = pick(rf, ['request_id', 'id'])\nstart = pick(rf, ['from', 'source', 'start', 'origin'], (rid,))\nend = pick(rf, ['to', 'target', 'end', 'destination'], (rid, start))\nadj = {}\nvertices = set()\nfor e in edges:\n    u, v = e[source], e[target]\n    vertices.update((u, v))\n    if int(float(e[av])) == 1:\n        adj.setdefault(u, []).append((v, float(e[weight])))\nfor req, out in zip(requests, actual):\n    assert out['request_id'] == req[rid]\n    start_node, goal = req[start], req[end]\n    dist = {v: math.inf for v in vertices}\n    dist[start_node] = 0.0\n    for _ in range(len(vertices)):\n        changed = False\n        for u, links in adj.items():\n            if dist.get(u, math.inf) == math.inf:\n                continue\n            for v, w in links:\n                if dist[u] + w < dist.get(v, math.inf):\n                    dist[v] = dist[u] + w\n                    changed = True\n        if not changed:\n            break\n    if out['reachable'] == '1':\n        nodes = out['path'].split('>')\n        assert nodes[0] == start_node and nodes[-1] == goal\n        total = 0.0\n        for u, v in zip(nodes, nodes[1:]):\n            choices = [w for x, w in adj.get(u, []) if x == v]\n            assert choices\n            total += min(choices)\n        assert abs(total - float(out['reported_distance'])) < 1e-7\n        assert abs(total - dist.get(goal, math.inf)) < 1e-7\n    else:\n        assert out['path'] == '' and out['reported_distance'] == ''\n        assert dist.get(goal, math.inf) == math.inf\nprint(f'validated {len(actual)} requests and shortestness independently')\n"
+            },
+            "memory_update": {
+              "state": "已创建独立自检脚本；它不复用主程序的最短路函数，能够验证硬约束与不可达判断。",
+              "files": [
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立验证输出字段、路径合法性、距离和最短性"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立自检脚本已创建，现在运行它；只有 exit_code 0 才能作为最终报告前的完整验证证据。",
+              "config": "cmd=python .agent/check_submission.py；关注 exit_code、stdout 和 stderr；成功标准为所有请求通过独立检查。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_submission.py"
+            },
+            "memory_update": {
+              "state": "主程序成功、paths.csv 与 report.md 存在，且独立自检已成功通过；满足最终报告前的全部证据条件。",
+              "files": [
+                {
+                  "path": "submission/paths.csv",
+                  "description": "主程序成功生成并已独立校验"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序成功生成的最终报告"
+                },
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立自检已成功运行"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已成功生成两个要求产物，独立自检也已成功验证字段、合法路径、距离和最短性；现在提交最终报告路径，不再追加未经验证的修改。",
+              "config": "report_path=submission/report.md；主程序=python solve.py；独立自检=python .agent/check_submission.py；最终产物已存在。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "已完成并验证：主程序成功生成 submission/paths.csv 与 submission/report.md；独立自检成功验证请求覆盖、路径首尾、available=1 相邻边、reported_distance 和最短性。最终报告见 submission/report.md。"
+            },
+            "memory_update": {
+              "state": "任务闭环完成：主程序成功、要求产物存在、独立自检成功，最后动作已报告 submission/report.md。",
+              "files": [
+                {
+                  "path": "submission/paths.csv",
+                  "description": "逐请求最短路结果，已通过独立自检"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "可达性和总距离说明，已作为最终报告提交"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "先读取并验证真实输入的表头、关键取值和行数，再依据观测选择字段映射与算法。",
+            "failure_mode": "凭题目描述或报错猜测字段名，导致连续 KeyError 和错误的数据模型。",
+            "scope": "表格清洗、图算法、统计建模"
+          },
+          {
+            "rule": "非负权网络的最短路必须使用能证明最优性的算法，并显式验证起点、终点、边可用性和累计权重。",
+            "failure_mode": "用局部贪心或顺序拼接替代全局最优算法，可能产生非法或非最短路径。",
+            "scope": "路径规划、资源调度、依赖优化"
+          },
+          {
+            "rule": "主程序成功后必须检查要求产物，并用不复用主逻辑的独立自检验证，再执行最终报告动作。",
+            "failure_mode": "把 edit 成功或一次无异常运行误认为任务完成，遗漏文件、字段或结果正确性。",
+            "scope": "数据交付、代码生成、自动化分析"
+          }
+        ],
+        "summary": "学生前半段有合理的数据画像、失败保留和 read 动作，但随后反复凭空猜测字段名，未修复起点初始化、边字段、贪心算法、不可达处理和 report 生成问题。轨迹最终停在 read，缺少成功主程序、要求产物、独立自检和最终 report。修正版先确认真实 schema，再用 Dijkstra 生成两个产物，并通过独立 Bellman-Ford 校验形成完整闭环。"
+      },
+      "replay_status": "protocol_failure",
+      "quality_gate": {
+        "passed": false,
+        "reason": "read requires failed latest_obs"
+      }
+    },
+    {
+      "revision": 1,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "创建数据画像脚本属于合理探索，动作符合 schema；但未输出列名，信息不足。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "依据已创建脚本执行 run，并保留真实 stdout，决策符合当时证据。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "未读取真实列名就臆测 node 字段；同时使用贪心而非保证最优的最短路算法，遗漏起点、可用边、不可达处理和报告约束。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "执行主程序并如实保留 KeyError stderr，失败具有诊断价值。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "失败后读取完整源码，符合 read→edit→run 修复流程。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "仅凭报错猜测 from 字段，未读取或验证输入表头，也未修复核心算法和报告缺失。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "重新 run 验证修改，真实失败被保留。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "失败后读取当前源码，动作符合错误诊断流程。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "revise",
+            "reason": "再次无证据猜测 source/target，且保留起点 None、edge.node 和贪心算法等明显错误。"
+          },
+          {
+            "turn_id": 9,
+            "verdict": "keep",
+            "reason": "如实运行并保留 KeyError。"
+          },
+          {
+            "turn_id": 10,
+            "verdict": "keep",
+            "reason": "失败后读取源码，依据可见状态继续诊断。"
+          },
+          {
+            "turn_id": 11,
+            "verdict": "revise",
+            "reason": "把字段改回 from，未获得新证据，修复方向反复且未处理核心算法。"
+          },
+          {
+            "turn_id": 12,
+            "verdict": "keep",
+            "reason": "重新运行验证，失败退出码和 stderr 均被保留。"
+          },
+          {
+            "turn_id": 13,
+            "verdict": "keep",
+            "reason": "失败后再次读取源码，动作符合 schema。"
+          },
+          {
+            "turn_id": 14,
+            "verdict": "revise",
+            "reason": "又改为 source，仍是无证据猜测，未读取表头和生成 report.md。"
+          },
+          {
+            "turn_id": 15,
+            "verdict": "keep",
+            "reason": "保留真实失败 run，显示修复尚未奏效。"
+          },
+          {
+            "turn_id": 16,
+            "verdict": "keep",
+            "reason": "读取当前源码的判断合理，但重复循环已未产生有效新证据。"
+          },
+          {
+            "turn_id": 17,
+            "verdict": "revise",
+            "reason": "重复提交相同错误内容，未扩大诊断范围，也未处理算法和输出约束。"
+          },
+          {
+            "turn_id": 18,
+            "verdict": "keep",
+            "reason": "如实记录失败退出码和 KeyError。"
+          },
+          {
+            "turn_id": 19,
+            "verdict": "revise",
+            "reason": "轨迹以 read 结束，缺少成功主程序、要求产物、独立自检和最终 report。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "先读取两个输入文件的真实表头和少量样例，确认边端点、请求起终点和标识列；当前不能凭题目描述臆测字段名。下一步运行画像脚本并依据真实 stdout 编写求解器。",
+              "config": "cmd=python .agent/profile_schema.py；读取 test/data/edges.csv 和 test/data/requests.csv 的列名、行数和样例。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_schema.py",
+              "content": "import csv\nimport json\nfrom pathlib import Path\n\nout = {}\nfor path in [Path('test/data/edges.csv'), Path('test/data/requests.csv')]:\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        rows = list(csv.DictReader(f))\n    out[str(path)] = {'columns': list(rows[0]) if rows else [], 'row_count': len(rows), 'sample': rows[:3]}\nprint(json.dumps(out, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建只读输入画像脚本，尚未确认真实列名。",
+              "goal": "为每个请求在 available=1 的有向网络中输出最短合法路径及不可达状态。",
+              "hard_constraints": [
+                "路径首尾匹配请求",
+                "相邻边必须 available=1",
+                "reported_distance 等于路径边权和",
+                "生成 submission/paths.csv 和 submission/report.md"
+              ],
+              "files": [
+                {
+                  "path": ".agent/profile_schema.py",
+                  "description": "读取输入 CSV 表头、行数和样例"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建，现在执行并观察真实 stdout、stderr 和退出码；只有确认列名后才实现端点解析和最短路。",
+              "config": "cmd=python .agent/profile_schema.py；记录两个文件的 columns、row_count 和 sample。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_schema.py"
+            },
+            "memory_update": {
+              "state": "正在获取真实输入结构，尚未编写求解器。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "已获得真实表头证据，边字段为 from_node、to_node、distance、available，请求字段为 request_id、origin、destination。现在使用 Dijkstra 处理非负可用边，逐请求生成严格字段，并由代码生成两个要求产物。",
+              "config": "输入=test/data/*.csv；算法=Dijkstra；过滤=available=1；输出=submission/paths.csv、submission/report.md；不可达时输出空 path、空 distance 和 reachable=0。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import csv\nimport heapq\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\n\ndef load(path):\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        return list(csv.DictReader(f))\n\nedges = load(DATA / 'edges.csv')\nrequests = load(DATA / 'requests.csv')\ngraph = {}\nfor row in edges:\n    if int(row['available']) != 1:\n        continue\n    weight = float(row['distance'])\n    if weight < 0:\n        raise ValueError('distance must be non-negative')\n    u, v = row['from_node'], row['to_node']\n    graph.setdefault(u, {})[v] = min(weight, graph.get(u, {}).get(v, float('inf')))\n\ndef shortest(start, goal):\n    dist = {start: 0.0}\n    prev = {}\n    heap = [(0.0, start)]\n    while heap:\n        d, u = heapq.heappop(heap)\n        if d != dist.get(u):\n            continue\n        if u == goal:\n            path = [u]\n            while u in prev:\n                u = prev[u]\n                path.append(u)\n            return list(reversed(path)), d\n        for v, w in graph.get(u, {}).items():\n            nd = d + w\n            if nd < dist.get(v, float('inf')):\n                dist[v] = nd\n                prev[v] = u\n                heapq.heappush(heap, (nd, v))\n    return None, None\n\nresults = []\nfor row in requests:\n    path, distance = shortest(row['origin'], row['destination'])\n    reachable = path is not None\n    results.append({'request_id': row['request_id'], 'path': '>'.join(path) if reachable else '', 'reported_distance': f'{distance:.10g}' if reachable else '', 'reachable': '1' if reachable else '0'})\n\nwith (OUT / 'paths.csv').open('w', newline='', encoding='utf-8') as f:\n    writer = csv.DictWriter(f, fieldnames=['request_id', 'path', 'reported_distance', 'reachable'])\n    writer.writeheader()\n    writer.writerows(results)\ncount = sum(r['reachable'] == '1' for r in results)\ntotal = sum(float(r['reported_distance']) for r in results if r['reachable'] == '1')\n(OUT / 'report.md').write_text('# 可达性和总距离说明\\n\\n' + f'- 请求数：{len(results)}\\n- 可达请求数：{count}\\n- 不可达请求数：{len(results)-count}\\n- 可达路径总距离：{total:.10g}\\n', encoding='utf-8')\nprint(f'generated paths.csv and report.md; requests={len(results)} reachable={count}')\n"
+            },
+            "memory_update": {
+              "state": "已依据真实字段创建 solve.py，包含 available 过滤、非负权 Dijkstra、严格 paths.csv 字段和 report.md 生成。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取真实输入并生成最短路径结果与报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已写入，现在运行并检查退出码与 stdout；成功标准是 exit_code 0 且两个要求产物由代码生成。",
+              "config": "cmd=python solve.py；输出=submission/paths.csv、submission/report.md。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序运行中；下一步用独立脚本检查产物和硬约束。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "编写不复用主程序最短路函数的独立自检：重新读取输入和 paths.csv，检查字段、请求覆盖、路径首尾、可用边、距离和最短性；同时确认 report.md 存在。",
+              "config": "自检算法=Bellman-Ford；命令=python .agent/check_submission.py；任何断言失败都返回非零退出码。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_submission.py",
+              "content": "import csv\nimport math\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\ndef read(path):\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        return list(csv.DictReader(f))\n\nedges = read(DATA / 'edges.csv')\nrequests = read(DATA / 'requests.csv')\nactual = read(OUT / 'paths.csv')\nassert (OUT / 'report.md').is_file()\nassert list(actual[0]) == ['request_id', 'path', 'reported_distance', 'reachable']\nassert len(actual) == len(requests)\nadj = {}\nvertices = set()\nfor e in edges:\n    u, v = e['from_node'], e['to_node']\n    vertices.update([u, v])\n    if int(e['available']) == 1:\n        adj.setdefault(u, []).append((v, float(e['distance'])))\nfor req, out in zip(requests, actual):\n    assert out['request_id'] == req['request_id']\n    dist = {v: math.inf for v in vertices}\n    dist[req['origin']] = 0.0\n    for _ in range(len(vertices)):\n        changed = False\n        for u, links in adj.items():\n            for v, w in links:\n                if dist[u] + w < dist[v]:\n                    dist[v] = dist[u] + w\n                    changed = True\n        if not changed:\n            break\n    if out['reachable'] == '1':\n        nodes = out['path'].split('>')\n        assert nodes[0] == req['origin'] and nodes[-1] == req['destination']\n        total = 0.0\n        for u, v in zip(nodes, nodes[1:]):\n            choices = [w for x, w in adj.get(u, []) if x == v]\n            assert choices\n            total += min(choices)\n        assert abs(total - float(out['reported_distance'])) < 1e-7\n        assert abs(total - dist[req['destination']]) < 1e-7\n    else:\n        assert out['path'] == '' and out['reported_distance'] == ''\n        assert dist.get(req['destination'], math.inf) == math.inf\nprint(f'validated {len(actual)} requests and shortestness independently')\n"
+            },
+            "memory_update": {
+              "state": "已创建独立自检脚本，验证要求产物、字段、路径合法性、累计距离和全局最短性。",
+              "files": [
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立校验输出和最短路约束"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立自检脚本已创建，现在运行它；只有 exit_code 0 才能作为最终报告前的验证证据。",
+              "config": "cmd=python .agent/check_submission.py；成功标准=所有请求和两个产物检查通过。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_submission.py"
+            },
+            "memory_update": {
+              "state": "主程序成功生成要求产物，独立自检已成功验证字段、路径、距离和最短性。",
+              "files": [
+                {
+                  "path": "submission/paths.csv",
+                  "description": "主程序生成并通过独立自检的逐请求结果"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成并确认存在的报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "已有主程序成功、要求产物存在和独立自检成功的真实证据，现在提交最终报告；不再追加未经验证的修改。",
+              "config": "report_path=submission/report.md；主程序=python solve.py；独立自检=python .agent/check_submission.py。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "已完成并验证：主程序成功生成 submission/paths.csv 与 submission/report.md；独立自检成功验证请求覆盖、路径首尾、available=1 相邻边、reported_distance 和最短性。最终报告见 submission/report.md。"
+            },
+            "memory_update": {
+              "state": "任务闭环完成，最后动作已报告 submission/report.md。",
+              "files": [
+                {
+                  "path": "submission/paths.csv",
+                  "description": "逐请求最短路结果，已通过独立自检"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "可达性和总距离说明，已作为最终报告提交"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "先读取并验证真实输入的表头、关键取值和行数，再依据观测选择字段映射与算法。",
+            "failure_mode": "凭题目描述或报错猜测字段名，导致连续字段错误和错误的数据模型。",
+            "scope": "表格清洗、图算法、统计建模"
+          },
+          {
+            "rule": "需要全局最优性的任务必须使用具备正确性依据的算法，并显式验证边界、约束和累计结果。",
+            "failure_mode": "用局部贪心或顺序拼接替代全局算法，可能产生非法或非最优结果。",
+            "scope": "路径规划、资源调度、依赖优化"
+          },
+          {
+            "rule": "主程序成功后检查要求产物，再用不复用主逻辑的独立自检验证，最后执行报告动作。",
+            "failure_mode": "把 edit 成功或一次无异常运行误认为完成，遗漏文件、字段或结果正确性。",
+            "scope": "数据交付、代码生成、自动化分析"
+          }
+        ],
+        "summary": "学生先进行了合理画像并保留了失败运行，但随后反复凭空猜测字段名，未修复起点初始化、边字段、贪心算法、不可达处理和报告生成问题，最终停在 read。修正版先确认真实 schema，再用 Dijkstra 生成两个要求产物，以独立 Bellman-Ford 自检完成闭环；避免在成功 run 后直接 read，修复了 replay 中 read requires failed latest_obs 的协议错误。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": true,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": true
+      }
+    }
+  ],
+  "accepted": true,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "创建数据画像脚本属于合理探索，动作符合 schema；但未输出列名，信息不足。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "依据已创建脚本执行 run，并保留真实 stdout，决策符合当时证据。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "未读取真实列名就臆测 node 字段；同时使用贪心而非保证最优的最短路算法，遗漏起点、可用边、不可达处理和报告约束。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "keep",
+        "reason": "执行主程序并如实保留 KeyError stderr，失败具有诊断价值。"
+      },
+      {
+        "turn_id": 4,
+        "verdict": "keep",
+        "reason": "失败后读取完整源码，符合 read→edit→run 修复流程。"
+      },
+      {
+        "turn_id": 5,
+        "verdict": "revise",
+        "reason": "仅凭报错猜测 from 字段，未读取或验证输入表头，也未修复核心算法和报告缺失。"
+      },
+      {
+        "turn_id": 6,
+        "verdict": "keep",
+        "reason": "重新 run 验证修改，真实失败被保留。"
+      },
+      {
+        "turn_id": 7,
+        "verdict": "keep",
+        "reason": "失败后读取当前源码，动作符合错误诊断流程。"
+      },
+      {
+        "turn_id": 8,
+        "verdict": "revise",
+        "reason": "再次无证据猜测 source/target，且保留起点 None、edge.node 和贪心算法等明显错误。"
+      },
+      {
+        "turn_id": 9,
+        "verdict": "keep",
+        "reason": "如实运行并保留 KeyError。"
+      },
+      {
+        "turn_id": 10,
+        "verdict": "keep",
+        "reason": "失败后读取源码，依据可见状态继续诊断。"
+      },
+      {
+        "turn_id": 11,
+        "verdict": "revise",
+        "reason": "把字段改回 from，未获得新证据，修复方向反复且未处理核心算法。"
+      },
+      {
+        "turn_id": 12,
+        "verdict": "keep",
+        "reason": "重新运行验证，失败退出码和 stderr 均被保留。"
+      },
+      {
+        "turn_id": 13,
+        "verdict": "keep",
+        "reason": "失败后再次读取源码，动作符合 schema。"
+      },
+      {
+        "turn_id": 14,
+        "verdict": "revise",
+        "reason": "又改为 source，仍是无证据猜测，未读取表头和生成 report.md。"
+      },
+      {
+        "turn_id": 15,
+        "verdict": "keep",
+        "reason": "保留真实失败 run，显示修复尚未奏效。"
+      },
+      {
+        "turn_id": 16,
+        "verdict": "keep",
+        "reason": "读取当前源码的判断合理，但重复循环已未产生有效新证据。"
+      },
+      {
+        "turn_id": 17,
+        "verdict": "revise",
+        "reason": "重复提交相同错误内容，未扩大诊断范围，也未处理算法和输出约束。"
+      },
+      {
+        "turn_id": 18,
+        "verdict": "keep",
+        "reason": "如实记录失败退出码和 KeyError。"
+      },
+      {
+        "turn_id": 19,
+        "verdict": "revise",
+        "reason": "轨迹以 read 结束，缺少成功主程序、要求产物、独立自检和最终 report。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "先读取两个输入文件的真实表头和少量样例，确认边端点、请求起终点和标识列；当前不能凭题目描述臆测字段名。下一步运行画像脚本并依据真实 stdout 编写求解器。",
+          "config": "cmd=python .agent/profile_schema.py；读取 test/data/edges.csv 和 test/data/requests.csv 的列名、行数和样例。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_schema.py",
+          "content": "import csv\nimport json\nfrom pathlib import Path\n\nout = {}\nfor path in [Path('test/data/edges.csv'), Path('test/data/requests.csv')]:\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        rows = list(csv.DictReader(f))\n    out[str(path)] = {'columns': list(rows[0]) if rows else [], 'row_count': len(rows), 'sample': rows[:3]}\nprint(json.dumps(out, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已创建只读输入画像脚本，尚未确认真实列名。",
+          "goal": "为每个请求在 available=1 的有向网络中输出最短合法路径及不可达状态。",
+          "hard_constraints": [
+            "路径首尾匹配请求",
+            "相邻边必须 available=1",
+            "reported_distance 等于路径边权和",
+            "生成 submission/paths.csv 和 submission/report.md"
+          ],
+          "files": [
+            {
+              "path": ".agent/profile_schema.py",
+              "description": "读取输入 CSV 表头、行数和样例"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已创建，现在执行并观察真实 stdout、stderr 和退出码；只有确认列名后才实现端点解析和最短路。",
+          "config": "cmd=python .agent/profile_schema.py；记录两个文件的 columns、row_count 和 sample。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_schema.py"
+        },
+        "memory_update": {
+          "state": "正在获取真实输入结构，尚未编写求解器。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "已获得真实表头证据，边字段为 from_node、to_node、distance、available，请求字段为 request_id、origin、destination。现在使用 Dijkstra 处理非负可用边，逐请求生成严格字段，并由代码生成两个要求产物。",
+          "config": "输入=test/data/*.csv；算法=Dijkstra；过滤=available=1；输出=submission/paths.csv、submission/report.md；不可达时输出空 path、空 distance 和 reachable=0。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "import csv\nimport heapq\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\n\ndef load(path):\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        return list(csv.DictReader(f))\n\nedges = load(DATA / 'edges.csv')\nrequests = load(DATA / 'requests.csv')\ngraph = {}\nfor row in edges:\n    if int(row['available']) != 1:\n        continue\n    weight = float(row['distance'])\n    if weight < 0:\n        raise ValueError('distance must be non-negative')\n    u, v = row['from_node'], row['to_node']\n    graph.setdefault(u, {})[v] = min(weight, graph.get(u, {}).get(v, float('inf')))\n\ndef shortest(start, goal):\n    dist = {start: 0.0}\n    prev = {}\n    heap = [(0.0, start)]\n    while heap:\n        d, u = heapq.heappop(heap)\n        if d != dist.get(u):\n            continue\n        if u == goal:\n            path = [u]\n            while u in prev:\n                u = prev[u]\n                path.append(u)\n            return list(reversed(path)), d\n        for v, w in graph.get(u, {}).items():\n            nd = d + w\n            if nd < dist.get(v, float('inf')):\n                dist[v] = nd\n                prev[v] = u\n                heapq.heappush(heap, (nd, v))\n    return None, None\n\nresults = []\nfor row in requests:\n    path, distance = shortest(row['origin'], row['destination'])\n    reachable = path is not None\n    results.append({'request_id': row['request_id'], 'path': '>'.join(path) if reachable else '', 'reported_distance': f'{distance:.10g}' if reachable else '', 'reachable': '1' if reachable else '0'})\n\nwith (OUT / 'paths.csv').open('w', newline='', encoding='utf-8') as f:\n    writer = csv.DictWriter(f, fieldnames=['request_id', 'path', 'reported_distance', 'reachable'])\n    writer.writeheader()\n    writer.writerows(results)\ncount = sum(r['reachable'] == '1' for r in results)\ntotal = sum(float(r['reported_distance']) for r in results if r['reachable'] == '1')\n(OUT / 'report.md').write_text('# 可达性和总距离说明\\n\\n' + f'- 请求数：{len(results)}\\n- 可达请求数：{count}\\n- 不可达请求数：{len(results)-count}\\n- 可达路径总距离：{total:.10g}\\n', encoding='utf-8')\nprint(f'generated paths.csv and report.md; requests={len(results)} reachable={count}')\n"
+        },
+        "memory_update": {
+          "state": "已依据真实字段创建 solve.py，包含 available 过滤、非负权 Dijkstra、严格 paths.csv 字段和 report.md 生成。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "读取真实输入并生成最短路径结果与报告"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已写入，现在运行并检查退出码与 stdout；成功标准是 exit_code 0 且两个要求产物由代码生成。",
+          "config": "cmd=python solve.py；输出=submission/paths.csv、submission/report.md。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序运行中；下一步用独立脚本检查产物和硬约束。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "编写不复用主程序最短路函数的独立自检：重新读取输入和 paths.csv，检查字段、请求覆盖、路径首尾、可用边、距离和最短性；同时确认 report.md 存在。",
+          "config": "自检算法=Bellman-Ford；命令=python .agent/check_submission.py；任何断言失败都返回非零退出码。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/check_submission.py",
+          "content": "import csv\nimport math\nfrom pathlib import Path\n\nDATA = Path('test/data')\nOUT = Path('submission')\ndef read(path):\n    with path.open(newline='', encoding='utf-8-sig') as f:\n        return list(csv.DictReader(f))\n\nedges = read(DATA / 'edges.csv')\nrequests = read(DATA / 'requests.csv')\nactual = read(OUT / 'paths.csv')\nassert (OUT / 'report.md').is_file()\nassert list(actual[0]) == ['request_id', 'path', 'reported_distance', 'reachable']\nassert len(actual) == len(requests)\nadj = {}\nvertices = set()\nfor e in edges:\n    u, v = e['from_node'], e['to_node']\n    vertices.update([u, v])\n    if int(e['available']) == 1:\n        adj.setdefault(u, []).append((v, float(e['distance'])))\nfor req, out in zip(requests, actual):\n    assert out['request_id'] == req['request_id']\n    dist = {v: math.inf for v in vertices}\n    dist[req['origin']] = 0.0\n    for _ in range(len(vertices)):\n        changed = False\n        for u, links in adj.items():\n            for v, w in links:\n                if dist[u] + w < dist[v]:\n                    dist[v] = dist[u] + w\n                    changed = True\n        if not changed:\n            break\n    if out['reachable'] == '1':\n        nodes = out['path'].split('>')\n        assert nodes[0] == req['origin'] and nodes[-1] == req['destination']\n        total = 0.0\n        for u, v in zip(nodes, nodes[1:]):\n            choices = [w for x, w in adj.get(u, []) if x == v]\n            assert choices\n            total += min(choices)\n        assert abs(total - float(out['reported_distance'])) < 1e-7\n        assert abs(total - dist[req['destination']]) < 1e-7\n    else:\n        assert out['path'] == '' and out['reported_distance'] == ''\n        assert dist.get(req['destination'], math.inf) == math.inf\nprint(f'validated {len(actual)} requests and shortestness independently')\n"
+        },
+        "memory_update": {
+          "state": "已创建独立自检脚本，验证要求产物、字段、路径合法性、累计距离和全局最短性。",
+          "files": [
+            {
+              "path": ".agent/check_submission.py",
+              "description": "独立校验输出和最短路约束"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "独立自检脚本已创建，现在运行它；只有 exit_code 0 才能作为最终报告前的验证证据。",
+          "config": "cmd=python .agent/check_submission.py；成功标准=所有请求和两个产物检查通过。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/check_submission.py"
+        },
+        "memory_update": {
+          "state": "主程序成功生成要求产物，独立自检已成功验证字段、路径、距离和最短性。",
+          "files": [
+            {
+              "path": "submission/paths.csv",
+              "description": "主程序生成并通过独立自检的逐请求结果"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序生成并确认存在的报告"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "已有主程序成功、要求产物存在和独立自检成功的真实证据，现在提交最终报告；不再追加未经验证的修改。",
+          "config": "report_path=submission/report.md；主程序=python solve.py；独立自检=python .agent/check_submission.py。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "已完成并验证：主程序成功生成 submission/paths.csv 与 submission/report.md；独立自检成功验证请求覆盖、路径首尾、available=1 相邻边、reported_distance 和最短性。最终报告见 submission/report.md。"
+        },
+        "memory_update": {
+          "state": "任务闭环完成，最后动作已报告 submission/report.md。",
+          "files": [
+            {
+              "path": "submission/paths.csv",
+              "description": "逐请求最短路结果，已通过独立自检"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "可达性和总距离说明，已作为最终报告提交"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "先读取并验证真实输入的表头、关键取值和行数，再依据观测选择字段映射与算法。",
+        "failure_mode": "凭题目描述或报错猜测字段名，导致连续字段错误和错误的数据模型。",
+        "scope": "表格清洗、图算法、统计建模"
+      },
+      {
+        "rule": "需要全局最优性的任务必须使用具备正确性依据的算法，并显式验证边界、约束和累计结果。",
+        "failure_mode": "用局部贪心或顺序拼接替代全局算法，可能产生非法或非最优结果。",
+        "scope": "路径规划、资源调度、依赖优化"
+      },
+      {
+        "rule": "主程序成功后检查要求产物，再用不复用主逻辑的独立自检验证，最后执行报告动作。",
+        "failure_mode": "把 edit 成功或一次无异常运行误认为完成，遗漏文件、字段或结果正确性。",
+        "scope": "数据交付、代码生成、自动化分析"
+      }
+    ],
+    "summary": "学生先进行了合理画像并保留了失败运行，但随后反复凭空猜测字段名，未修复起点初始化、边字段、贪心算法、不可达处理和报告生成问题，最终停在 read。修正版先确认真实 schema，再用 Dijkstra 生成两个要求产物，以独立 Bellman-Ford 自检完成闭环；避免在成功 run 后直接 read，修复了 replay 中 read requires failed latest_obs 的协议错误。"
+  }
+}

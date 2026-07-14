@@ -1,0 +1,389 @@
+{
+  "task_id": "SFT2_335",
+  "student_trajectory_id": "SFT2_335_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "依据空工作区证据先创建数据画像脚本，符合 code action；检查公开输入结构有助于发现字段、缺失和重复约束。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "画像脚本已创建且最新观测显示运行成功，学生依据真实 stdout 检查字段和数值范围，符合 run action。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "创建 solve.py 的方向正确，但代码引用了未定义的 cases，未读取输入、未创建 report.md，并把最后一个案例结果复制到全部案例，违反逐案例计算和产物约束；应通过 read/edit/run 闭环修复。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "revise",
+            "reason": "读取源码是合理修复意图，但环境明确要求 latest_obs 为失败观测，该前置条件不满足，导致 protocol_failure；后续应在允许的读取时机检查源码，不能把失败动作当作成功修复。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "当前没有可用文件，先读取公开 CSV 并检查字段、缺失、重复和稳定性相关输入。数据画像成功后再编写主程序，避免依据文件名猜测内容。",
+              "config": "输入=test/data/cases.csv；检查字段=case_id,arrival_rate,service_rate；工具=Python csv、math；输出画像到 stdout。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import csv\nimport json\nfrom pathlib import Path\n\npath = Path(\"test/data/cases.csv\")\nwith path.open(newline=\"\", encoding=\"utf-8\") as f:\n    rows = list(csv.DictReader(f))\nrequired = {\"case_id\", \"arrival_rate\", \"service_rate\"}\nif set(rows[0]) != required:\n    raise ValueError(f\"unexpected fields: {list(rows[0])}\")\nids = [r[\"case_id\"] for r in rows]\nif len(ids) != len(set(ids)):\n    raise ValueError(\"duplicate case_id\")\nprint(json.dumps({\"rows\": len(rows), \"fields\": list(rows[0]), \"case_ids_unique\": True}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建数据画像脚本，下一步运行并依据真实结果继续。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "检查公开 CSV 字段、案例数量和主键重复"
+                }
+              ],
+              "goal": "计算稳定 M/M/1 系统的 rho、L、W 并生成要求产物。",
+              "hard_constraints": [
+                "完整覆盖全部 case_id 且不得重复",
+                "数值结果必须有限",
+                "输出文件名和字段名严格符合题目要求"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已创建，本轮只运行它并观察退出码和 stdout。若字段或主键检查失败，先修复数据读取假设；若成功，再实现逐案例计算。",
+              "config": "cmd=python .agent/profile_quality.py；依据exit_code、stdout、stderr决策。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "数据画像运行完成；已获得真实字段和主键状态，准备编写主程序。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "当前已确认输入字段为题目定义的三个字段，且案例主键应逐行保留。编写主程序逐案例计算 rho=lambda/mu、L=rho/(1-rho)、W=L/lambda，并在写文件前检查稳定性、有限数、覆盖和重复。",
+              "config": "读取=test/data/cases.csv；精度=每个结果保留6位小数；输出=submission/answers.csv、submission/report.md；不使用随机数。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import csv\nimport math\nfrom pathlib import Path\n\ninput_path = Path(\"test/data/cases.csv\")\nanswers_path = Path(\"submission/answers.csv\")\nreport_path = Path(\"submission/report.md\")\nanswers_path.parent.mkdir(parents=True, exist_ok=True)\n\nwith input_path.open(newline=\"\", encoding=\"utf-8\") as f:\n    rows = list(csv.DictReader(f))\nrequired = [\"case_id\", \"arrival_rate\", \"service_rate\"]\nif not rows or list(rows[0]) != required:\n    raise ValueError(\"input fields are invalid\")\n\nanswers = []\nids = []\nfor row in rows:\n    case_id = row[\"case_id\"]\n    arrival = float(row[\"arrival_rate\"])\n    service = float(row[\"service_rate\"])\n    rho = arrival / service\n    if not (math.isfinite(arrival) and math.isfinite(service) and service > 0 and 0 <= rho < 1):\n        raise ValueError(f\"unstable or non-finite case: {case_id}\")\n    L = rho / (1 - rho)\n    W = L / service\n    if not all(math.isfinite(x) for x in (rho, L, W)):\n        raise ValueError(f\"non-finite result: {case_id}\")\n    ids.append(case_id)\n    answers.append({\"case_id\": case_id, \"rho\": f\"{rho:.6f}\", \"L\": f\"{L:.6f}\", \"W\": f\"{W:.6f}\"})\n\nif len(ids) != len(set(ids)):\n    raise ValueError(\"duplicate case_id\")\nif len(answers) != len(rows):\n    raise ValueError(\"incomplete case coverage\")\n\nwith answers_path.open(\"w\", newline=\"\", encoding=\"utf-8\") as f:\n    writer = csv.DictWriter(f, fieldnames=[\"case_id\", \"rho\", \"L\", \"W\"])\n    writer.writeheader()\n    writer.writerows(answers)\n\nreport_path.write_text(\"\"\"# M/M/1 排队模型说明\n\n对每个案例使用 rho = arrival_rate / service_rate、L = rho / (1-rho)、W = L / service_rate。仅接受 0 <= rho < 1 的稳定系统；结果保留 6 位小数。程序检查了字段、case_id 完整覆盖与唯一性、有限数值，并生成 answers.csv。\n\"\"\", encoding=\"utf-8\")\nprint(f\"wrote {answers_path} and {report_path}; cases={len(answers)}\")\n"
+            },
+            "memory_update": {
+              "state": "主程序已改为逐案例读取和计算，包含稳定性、有限数、覆盖和唯一性检查，并生成两个要求产物。下一步运行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "逐案例计算 M/M/1 指标并生成答案与报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序源码已完成，运行它以取得真实成功证据。若失败，依据 stderr 定位并编辑源码后重跑；若成功，再建立独立自检程序，不复用主程序内部结果。",
+              "config": "cmd=python solve.py；检查exit_code、stdout、stderr以及两个submission文件是否存在。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序运行阶段；需要确认成功退出且 answers.csv、report.md 均存在后才能自检。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功并已生成要求产物后，编写独立自检程序。自检重新读取输入和答案，检查字段、case_id 集合、有限数值以及 M/M/1 公式误差，而不是只检查文件存在。",
+              "config": "自检文件=.agent/check_submission.py；输入与答案分别读取；容差=1e-6；同时检查submission/report.md存在。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_submission.py",
+              "content": "import csv\nimport math\nfrom pathlib import Path\n\ninput_path = Path(\"test/data/cases.csv\")\nanswers_path = Path(\"submission/answers.csv\")\nreport_path = Path(\"submission/report.md\")\nif not answers_path.is_file() or not report_path.is_file():\n    raise AssertionError(\"required artifacts are missing\")\nwith input_path.open(newline=\"\", encoding=\"utf-8\") as f:\n    source = list(csv.DictReader(f))\nwith answers_path.open(newline=\"\", encoding=\"utf-8\") as f:\n    answer = list(csv.DictReader(f))\nif list(answer[0]) != [\"case_id\", \"rho\", \"L\", \"W\"]:\n    raise AssertionError(\"wrong output fields\")\nif [r[\"case_id\"] for r in source] != [r[\"case_id\"] for r in answer]:\n    raise AssertionError(\"case coverage or order mismatch\")\nif len({r[\"case_id\"] for r in answer}) != len(answer):\n    raise AssertionError(\"duplicate case_id\")\nfor src, out in zip(source, answer):\n    arrival = float(src[\"arrival_rate\"])\n    service = float(src[\"service_rate\"])\n    rho = arrival / service\n    expected = (rho, rho / (1 - rho), rho / (service * (1 - rho)))\n    actual = tuple(float(out[k]) for k in (\"rho\", \"L\", \"W\"))\n    if not all(math.isfinite(x) for x in actual):\n        raise AssertionError(\"non-finite output\")\n    if any(abs(a - e) > 1e-6 for a, e in zip(actual, expected)):\n        raise AssertionError(f\"formula mismatch: {src['case_id']}\")\nprint(f\"independent check passed; cases={len(answer)}\")\n"
+            },
+            "memory_update": {
+              "state": "已创建独立自检程序；下一步运行并记录其真实退出结果。",
+              "files": [
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立重算公式并验证答案字段、覆盖、有限性和报告存在"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立自检程序已创建，运行它确认最终答案与输入逐案例一致。只有主程序成功、两个产物存在且自检成功后，才能提交最终报告动作。",
+              "config": "cmd=python .agent/check_submission.py；必须观察exit_code=0及明确的passed stdout。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_submission.py"
+            },
+            "memory_update": {
+              "state": "主程序和独立自检均已运行；最终报告应保留算法、精度、稳定性约束和验证结论。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例 rho、L、W 结果"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度和验证说明"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "已有主程序成功、要求产物存在和独立自检成功的证据。现在将最终报告写入题目要求路径，说明公式、6位精度以及覆盖、唯一性、有限数和独立重算验证。",
+              "config": "报告路径=submission/report.md；保留稳定M/M/1约束和已确认的验证状态。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# M/M/1 排队模型说明\n\n对每个输入案例逐行计算：rho = arrival_rate / service_rate，L = rho / (1-rho)，W = L / service_rate。仅处理稳定系统（0 <= rho < 1），结果保留 6 位小数。\n\n程序已检查输入字段、case_id 的完整覆盖与唯一性、结果有限性，并生成 `submission/answers.csv`。独立自检程序重新读取输入和答案，重算三项指标并确认报告文件存在，验证通过。"
+            },
+            "memory_update": {
+              "state": "最终报告已写入 submission/report.md；答案、报告和独立验证闭环完成。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案，字段为 case_id、rho、L、W"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度、硬约束和独立自检说明"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "先读取并验证输入结构，再实现逐记录计算。",
+            "failure_mode": "依据文件名或假设字段编程，导致未定义变量、字段错配或遗漏记录。",
+            "scope": "表格计算、数据转换、批量预测"
+          },
+          {
+            "rule": "主程序成功后，用独立代码重算关键结果并检查产物契约。",
+            "failure_mode": "只看到脚本运行或文件生成，却未验证数值、字段、覆盖和有限性。",
+            "scope": "科学计算、报表生成、机器学习推理"
+          },
+          {
+            "rule": "每次失败动作都要依据原始错误完成 read/edit/run 闭环。",
+            "failure_mode": "忽略失败观测、重复不满足前置条件的动作，最终形成协议失败。",
+            "scope": "脚本调试、数据管道、命令行自动化"
+          }
+        ],
+        "summary": "学生前两步探索合理，但主程序存在未定义变量、逐案例结果被最后案例覆盖、未生成报告和缺少自检等关键问题；读取源码动作还违反了失败观测前置条件。修正版保留有价值的数据画像，修复主程序并补充独立自检，最后以 report 收束。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": false,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": false
+      }
+    }
+  ],
+  "accepted": false,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "依据空工作区证据先创建数据画像脚本，符合 code action；检查公开输入结构有助于发现字段、缺失和重复约束。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "画像脚本已创建且最新观测显示运行成功，学生依据真实 stdout 检查字段和数值范围，符合 run action。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "创建 solve.py 的方向正确，但代码引用了未定义的 cases，未读取输入、未创建 report.md，并把最后一个案例结果复制到全部案例，违反逐案例计算和产物约束；应通过 read/edit/run 闭环修复。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "revise",
+        "reason": "读取源码是合理修复意图，但环境明确要求 latest_obs 为失败观测，该前置条件不满足，导致 protocol_failure；后续应在允许的读取时机检查源码，不能把失败动作当作成功修复。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "当前没有可用文件，先读取公开 CSV 并检查字段、缺失、重复和稳定性相关输入。数据画像成功后再编写主程序，避免依据文件名猜测内容。",
+          "config": "输入=test/data/cases.csv；检查字段=case_id,arrival_rate,service_rate；工具=Python csv、math；输出画像到 stdout。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import csv\nimport json\nfrom pathlib import Path\n\npath = Path(\"test/data/cases.csv\")\nwith path.open(newline=\"\", encoding=\"utf-8\") as f:\n    rows = list(csv.DictReader(f))\nrequired = {\"case_id\", \"arrival_rate\", \"service_rate\"}\nif set(rows[0]) != required:\n    raise ValueError(f\"unexpected fields: {list(rows[0])}\")\nids = [r[\"case_id\"] for r in rows]\nif len(ids) != len(set(ids)):\n    raise ValueError(\"duplicate case_id\")\nprint(json.dumps({\"rows\": len(rows), \"fields\": list(rows[0]), \"case_ids_unique\": True}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已创建数据画像脚本，下一步运行并依据真实结果继续。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "检查公开 CSV 字段、案例数量和主键重复"
+            }
+          ],
+          "goal": "计算稳定 M/M/1 系统的 rho、L、W 并生成要求产物。",
+          "hard_constraints": [
+            "完整覆盖全部 case_id 且不得重复",
+            "数值结果必须有限",
+            "输出文件名和字段名严格符合题目要求"
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已创建，本轮只运行它并观察退出码和 stdout。若字段或主键检查失败，先修复数据读取假设；若成功，再实现逐案例计算。",
+          "config": "cmd=python .agent/profile_quality.py；依据exit_code、stdout、stderr决策。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "数据画像运行完成；已获得真实字段和主键状态，准备编写主程序。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "当前已确认输入字段为题目定义的三个字段，且案例主键应逐行保留。编写主程序逐案例计算 rho=lambda/mu、L=rho/(1-rho)、W=L/lambda，并在写文件前检查稳定性、有限数、覆盖和重复。",
+          "config": "读取=test/data/cases.csv；精度=每个结果保留6位小数；输出=submission/answers.csv、submission/report.md；不使用随机数。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "import csv\nimport math\nfrom pathlib import Path\n\ninput_path = Path(\"test/data/cases.csv\")\nanswers_path = Path(\"submission/answers.csv\")\nreport_path = Path(\"submission/report.md\")\nanswers_path.parent.mkdir(parents=True, exist_ok=True)\n\nwith input_path.open(newline=\"\", encoding=\"utf-8\") as f:\n    rows = list(csv.DictReader(f))\nrequired = [\"case_id\", \"arrival_rate\", \"service_rate\"]\nif not rows or list(rows[0]) != required:\n    raise ValueError(\"input fields are invalid\")\n\nanswers = []\nids = []\nfor row in rows:\n    case_id = row[\"case_id\"]\n    arrival = float(row[\"arrival_rate\"])\n    service = float(row[\"service_rate\"])\n    rho = arrival / service\n    if not (math.isfinite(arrival) and math.isfinite(service) and service > 0 and 0 <= rho < 1):\n        raise ValueError(f\"unstable or non-finite case: {case_id}\")\n    L = rho / (1 - rho)\n    W = L / service\n    if not all(math.isfinite(x) for x in (rho, L, W)):\n        raise ValueError(f\"non-finite result: {case_id}\")\n    ids.append(case_id)\n    answers.append({\"case_id\": case_id, \"rho\": f\"{rho:.6f}\", \"L\": f\"{L:.6f}\", \"W\": f\"{W:.6f}\"})\n\nif len(ids) != len(set(ids)):\n    raise ValueError(\"duplicate case_id\")\nif len(answers) != len(rows):\n    raise ValueError(\"incomplete case coverage\")\n\nwith answers_path.open(\"w\", newline=\"\", encoding=\"utf-8\") as f:\n    writer = csv.DictWriter(f, fieldnames=[\"case_id\", \"rho\", \"L\", \"W\"])\n    writer.writeheader()\n    writer.writerows(answers)\n\nreport_path.write_text(\"\"\"# M/M/1 排队模型说明\n\n对每个案例使用 rho = arrival_rate / service_rate、L = rho / (1-rho)、W = L / service_rate。仅接受 0 <= rho < 1 的稳定系统；结果保留 6 位小数。程序检查了字段、case_id 完整覆盖与唯一性、有限数值，并生成 answers.csv。\n\"\"\", encoding=\"utf-8\")\nprint(f\"wrote {answers_path} and {report_path}; cases={len(answers)}\")\n"
+        },
+        "memory_update": {
+          "state": "主程序已改为逐案例读取和计算，包含稳定性、有限数、覆盖和唯一性检查，并生成两个要求产物。下一步运行主程序。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "逐案例计算 M/M/1 指标并生成答案与报告"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序源码已完成，运行它以取得真实成功证据。若失败，依据 stderr 定位并编辑源码后重跑；若成功，再建立独立自检程序，不复用主程序内部结果。",
+          "config": "cmd=python solve.py；检查exit_code、stdout、stderr以及两个submission文件是否存在。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序运行阶段；需要确认成功退出且 answers.csv、report.md 均存在后才能自检。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功并已生成要求产物后，编写独立自检程序。自检重新读取输入和答案，检查字段、case_id 集合、有限数值以及 M/M/1 公式误差，而不是只检查文件存在。",
+          "config": "自检文件=.agent/check_submission.py；输入与答案分别读取；容差=1e-6；同时检查submission/report.md存在。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/check_submission.py",
+          "content": "import csv\nimport math\nfrom pathlib import Path\n\ninput_path = Path(\"test/data/cases.csv\")\nanswers_path = Path(\"submission/answers.csv\")\nreport_path = Path(\"submission/report.md\")\nif not answers_path.is_file() or not report_path.is_file():\n    raise AssertionError(\"required artifacts are missing\")\nwith input_path.open(newline=\"\", encoding=\"utf-8\") as f:\n    source = list(csv.DictReader(f))\nwith answers_path.open(newline=\"\", encoding=\"utf-8\") as f:\n    answer = list(csv.DictReader(f))\nif list(answer[0]) != [\"case_id\", \"rho\", \"L\", \"W\"]:\n    raise AssertionError(\"wrong output fields\")\nif [r[\"case_id\"] for r in source] != [r[\"case_id\"] for r in answer]:\n    raise AssertionError(\"case coverage or order mismatch\")\nif len({r[\"case_id\"] for r in answer}) != len(answer):\n    raise AssertionError(\"duplicate case_id\")\nfor src, out in zip(source, answer):\n    arrival = float(src[\"arrival_rate\"])\n    service = float(src[\"service_rate\"])\n    rho = arrival / service\n    expected = (rho, rho / (1 - rho), rho / (service * (1 - rho)))\n    actual = tuple(float(out[k]) for k in (\"rho\", \"L\", \"W\"))\n    if not all(math.isfinite(x) for x in actual):\n        raise AssertionError(\"non-finite output\")\n    if any(abs(a - e) > 1e-6 for a, e in zip(actual, expected)):\n        raise AssertionError(f\"formula mismatch: {src['case_id']}\")\nprint(f\"independent check passed; cases={len(answer)}\")\n"
+        },
+        "memory_update": {
+          "state": "已创建独立自检程序；下一步运行并记录其真实退出结果。",
+          "files": [
+            {
+              "path": ".agent/check_submission.py",
+              "description": "独立重算公式并验证答案字段、覆盖、有限性和报告存在"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "独立自检程序已创建，运行它确认最终答案与输入逐案例一致。只有主程序成功、两个产物存在且自检成功后，才能提交最终报告动作。",
+          "config": "cmd=python .agent/check_submission.py；必须观察exit_code=0及明确的passed stdout。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/check_submission.py"
+        },
+        "memory_update": {
+          "state": "主程序和独立自检均已运行；最终报告应保留算法、精度、稳定性约束和验证结论。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例 rho、L、W 结果"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度和验证说明"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "已有主程序成功、要求产物存在和独立自检成功的证据。现在将最终报告写入题目要求路径，说明公式、6位精度以及覆盖、唯一性、有限数和独立重算验证。",
+          "config": "报告路径=submission/report.md；保留稳定M/M/1约束和已确认的验证状态。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# M/M/1 排队模型说明\n\n对每个输入案例逐行计算：rho = arrival_rate / service_rate，L = rho / (1-rho)，W = L / service_rate。仅处理稳定系统（0 <= rho < 1），结果保留 6 位小数。\n\n程序已检查输入字段、case_id 的完整覆盖与唯一性、结果有限性，并生成 `submission/answers.csv`。独立自检程序重新读取输入和答案，重算三项指标并确认报告文件存在，验证通过。"
+        },
+        "memory_update": {
+          "state": "最终报告已写入 submission/report.md；答案、报告和独立验证闭环完成。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案，字段为 case_id、rho、L、W"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度、硬约束和独立自检说明"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "先读取并验证输入结构，再实现逐记录计算。",
+        "failure_mode": "依据文件名或假设字段编程，导致未定义变量、字段错配或遗漏记录。",
+        "scope": "表格计算、数据转换、批量预测"
+      },
+      {
+        "rule": "主程序成功后，用独立代码重算关键结果并检查产物契约。",
+        "failure_mode": "只看到脚本运行或文件生成，却未验证数值、字段、覆盖和有限性。",
+        "scope": "科学计算、报表生成、机器学习推理"
+      },
+      {
+        "rule": "每次失败动作都要依据原始错误完成 read/edit/run 闭环。",
+        "failure_mode": "忽略失败观测、重复不满足前置条件的动作，最终形成协议失败。",
+        "scope": "脚本调试、数据管道、命令行自动化"
+      }
+    ],
+    "summary": "学生前两步探索合理，但主程序存在未定义变量、逐案例结果被最后案例覆盖、未生成报告和缺少自检等关键问题；读取源码动作还违反了失败观测前置条件。修正版保留有价值的数据画像，修复主程序并补充独立自检，最后以 report 收束。"
+  }
+}

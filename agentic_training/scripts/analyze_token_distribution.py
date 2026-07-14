@@ -15,8 +15,8 @@ from typing import Any, Iterable
 
 
 DEFAULT_TOKENIZER = "/home/wenlong/.cache/modelscope/hub/models/Qwen/Qwen3___5-4B"
-DEFAULT_DATA_DIR = "agentic_training/data/sft1/messages"
-DEFAULT_OUTPUT_DIR = "agentic_training/data/sft1/token_stats"
+DEFAULT_DATA_DIR = "agentic_training/data/warmup"
+DEFAULT_OUTPUT_DIR = "agentic_training/work/token_stats"
 PERCENTILES = (1, 5, 10, 25, 50, 75, 90, 95, 99)
 HISTOGRAM_BOUNDS = (1024, 2048, 4096, 8192, 16384, 32768)
 

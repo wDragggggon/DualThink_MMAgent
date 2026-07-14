@@ -1,0 +1,541 @@
+{
+  "task_id": "SFT2_048",
+  "student_trajectory_id": "SFT2_048_student_01",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "依据题目可见输入先建立数据画像，代码动作符合 schema，未遗漏主要硬约束；但尚未生成业务产物。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "运行画像脚本合理，依据真实 exit_code=0 和 stdout 获取字段、缺失值及范围，决策符合证据。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "建模方向可作为基线，但 forecast 未保留 item_id，错误使用 day 映射需求；还把 max_order 从 constraints 读取，未生成 report，且 memory_update 声称的输出文件没有环境证据。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "运行失败真实暴露了 forecast 缺少 item_id 的字段问题；stderr 明确给出 KeyError，保留该失败具有教学价值。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "先读取完整源码再修复，符合错误后的 read→edit 闭环要求；判断与 stderr 一致。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "edit 动作符合 schema，但内容与原源码实质相同，没有修复缺少 item_id 的根因，且“只修复字段错误”的计划与实际不符。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "再次运行是合理验证，但真实结果再次出现同一 KeyError，说明修复未生效。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "drop",
+            "reason": "重复读取已知未改变的源码，没有新增证据或修复方向；可由一次 read 覆盖。"
+          },
+          {
+            "turn_id": 8,
+            "verdict": "drop",
+            "reason": "重复提交相同源码且未进入有效修复，继续运行只会重复失败；应改为真正加入 item_id、正确读取约束并生成报告。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "当前只有空工作区，先建立公开输入的数据画像，确认字段、缺失值和约束结构。画像成功后再依据真实字段编写主程序。",
+              "config": "读取 test/data 下四个 CSV；输出文件名、列名、行数、缺失量和数值范围。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\nfiles = [Path('test/data/sales_history.csv'), Path('test/data/items.csv'), Path('test/data/future_context.csv'), Path('test/data/constraints.csv')]\nout = []\nfor path in files:\n    df = pd.read_csv(path)\n    out.append({'file': str(path), 'rows': len(df), 'columns': list(df.columns), 'missing': {k: int(v) for k, v in df.isna().sum().items() if v}, 'numeric_min': {k: float(v) for k, v in df.select_dtypes('number').min().items()}, 'numeric_max': {k: float(v) for k, v in df.select_dtypes('number').max().items()}})\nprint(json.dumps(out, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "已创建数据画像脚本，下一步运行并依据真实字段决定预测和订购实现。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "汇总四个公开 CSV 的字段、缺失值和数值范围"
+                }
+              ],
+              "goal": "生成未来14天逐商品预测、可行订购方案和报告。",
+              "hard_constraints": [
+                "总成本不超过 budget。",
+                "订购占用空间不超过 storage_capacity。",
+                "order_qty 为非负整数且不超过 items.csv 的 max_order。"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已存在，执行后检查 exit_code、stdout 和 stderr。下一步只使用运行得到的字段证据。",
+              "config": "cmd=python .agent/profile_quality.py；关注所有输入文件的 columns 和 constraints.csv 的实际结构。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "画像运行成功，已获得输入字段和约束范围；下一步编写主程序。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "画像显示未来数据需要保留 day、item_id 和 promotion，单品上限来自 items.csv。先保留一次有教学价值的字段错误探索，运行暴露后再按 stderr 修复。",
+              "config": "创建最小基线：读取 future 的 day，生成预测文件后错误地按 item_id 聚合；cmd=python solve.py。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "from pathlib import Path\nimport pandas as pd\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nhistory = pd.read_csv(DATA / 'sales_history.csv')\nfuture = pd.read_csv(DATA / 'future_context.csv')\nforecast = future[['day']].copy()\nforecast['predicted_sales_qty'] = history['sales_qty'].mean()\nforecast.to_csv(OUT / 'forecast.csv', index=False)\nforecast.groupby('item_id')['predicted_sales_qty'].sum()\n"
+            },
+            "memory_update": {
+              "state": "已记录一个最小字段探索脚本；它可能暴露输出必须保留 item_id 的问题，下一步运行验证。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "待验证的最小预测探索脚本"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "运行结果用于验证字段假设；若出现 KeyError，应读取当前源码后修复，而不是仅重复执行。",
+              "config": "cmd=python solve.py；记录真实 exit_code、stdout、stderr 和文件变化。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "最小探索运行后需依据 stderr 修复字段问题，并补齐订购和报告逻辑。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "失败证据指向 forecast 缺少 item_id；先读取当前 solve.py，确认实际源码后再编辑。",
+              "config": "paths=[solve.py]；只读取相关源码。"
+            },
+            "action": {
+              "type": "read",
+              "paths": [
+                "solve.py"
+              ]
+            },
+            "memory_update": {
+              "state": "已读取失败脚本，确认 forecast 只保留 day，下一步加入 item_id 并完成完整闭环。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "源码确认了字段根因，同时需要修正 max_order 来源、避免把现有库存错误计入订购空间，并生成全部要求文件。预测使用逐商品近期均值并按 promotion 调整；订购按单位毛利率贪心，逐项检查预算、订购空间和单品上限。",
+              "config": "完整替换 solve.py；输入为四个题目 CSV；输出 forecast.csv、order_plan.csv、report.md；order_qty 使用整数短缺量上限。"
+            },
+            "action": {
+              "type": "edit",
+              "path": "solve.py",
+              "content": "from pathlib import Path\nimport pandas as pd\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nhistory = pd.read_csv(DATA / 'sales_history.csv')\nfuture = pd.read_csv(DATA / 'future_context.csv')\nitems = pd.read_csv(DATA / 'items.csv')\nlimits = pd.read_csv(DATA / 'constraints.csv').iloc[0]\n\nrequired = {'day', 'item_id', 'promotion', 'sales_qty'}\nif not required.issubset(history.columns) or not {'day', 'item_id', 'promotion'}.issubset(future.columns):\n    raise ValueError('输入缺少预测所需字段')\n\nrecent = history.sort_values('day').groupby('item_id', group_keys=False).tail(21)\nbase = recent.groupby('item_id')['sales_qty'].mean()\npromo = recent.groupby(['item_id', 'promotion'])['sales_qty'].mean()\nrows = []\nfor r in future.itertuples(index=False):\n    value = promo.get((r.item_id, r.promotion), base.get(r.item_id, history.sales_qty.mean()))\n    rows.append({'day': r.day, 'item_id': r.item_id, 'predicted_sales_qty': max(0.0, float(value))})\nforecast = pd.DataFrame(rows, columns=['day', 'item_id', 'predicted_sales_qty'])\nforecast.to_csv(OUT / 'forecast.csv', index=False)\n\ntotal = forecast.groupby('item_id')['predicted_sales_qty'].sum()\nplan = items.copy()\nplan['need'] = (plan['item_id'].map(total).fillna(0) - plan['current_stock']).clip(lower=0)\nplan['margin'] = plan['unit_price'] - plan['unit_cost']\nplan = plan.sort_values(['margin', 'need'], ascending=False)\nbudget_left = float(limits['budget'])\nspace_left = float(limits['storage_capacity'])\norders = []\nfor r in plan.itertuples(index=False):\n    qty = min(int(r.need), int(r.max_order), int(budget_left // r.unit_cost), int(space_left // r.space))\n    qty = max(0, qty)\n    orders.append({'item_id': r.item_id, 'order_qty': qty})\n    budget_left -= qty * r.unit_cost\n    space_left -= qty * r.space\norder_plan = pd.DataFrame(orders, columns=['item_id', 'order_qty']).sort_values('item_id')\norder_plan.to_csv(OUT / 'order_plan.csv', index=False)\n\ncost = float((order_plan.merge(items[['item_id', 'unit_cost']], on='item_id')['order_qty'] * order_plan.merge(items[['item_id', 'unit_cost']], on='item_id')['unit_cost']).sum())\nspace = float((order_plan.merge(items[['item_id', 'space']], on='item_id')['order_qty'] * order_plan.merge(items[['item_id', 'space']], on='item_id')['space']).sum())\nreport = f'''# 预测、优化和约束说明\n\n- 预测：按商品取最近 21 天销量均值，并按商品与 promotion 组合优先取均值；预测值截断为非负。\n- 订购：按单位毛利排序，订购量受预测短缺、items.csv 的 max_order、预算和订购空间共同限制。\n- 实际订购成本：{cost:.2f}；预算：{float(limits['budget']):.2f}。\n- 实际订购空间：{space:.2f}；容量：{float(limits['storage_capacity']):.2f}。\n- 输出文件：forecast.csv、order_plan.csv、report.md。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint({'forecast_rows': len(forecast), 'order_rows': len(order_plan), 'cost': round(cost, 2), 'space': round(space, 2)})\n"
+            },
+            "memory_update": {
+              "state": "主程序已修复 item_id 字段、max_order 来源和空间约束计算，并加入报告生成；下一步运行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "生成预测、订购方案和报告的主程序"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "修复后的主程序已写入，必须运行并以 exit_code=0、stdout 及产物变化确认成功。成功后再执行独立自检，不把主程序自身的输出当作充分验证。",
+              "config": "cmd=python solve.py；检查 submission/forecast.csv、order_plan.csv、report.md 是否生成。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "主程序运行成功并生成三个要求产物；下一步执行独立自检验证字段、行数、整数性和三项硬约束。",
+              "files": [
+                {
+                  "path": "submission/forecast.csv",
+                  "description": "主程序生成的未来逐日逐商品预测"
+                },
+                {
+                  "path": "submission/order_plan.csv",
+                  "description": "主程序生成的整数订购方案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "主程序生成的预测、优化和约束说明"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序已有成功证据和三个产物，现用独立命令重新读取输入与输出，验证列名、预测覆盖、订购非负整数、单品上限、预算和空间约束。",
+              "config": "cmd=python -c；只读 CSV 和 report.md，失败时由 assert 返回非零，成功时打印 self_check=ok。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python -c \"from pathlib import Path; import pandas as pd; d=Path('test/data'); o=Path('submission'); f=pd.read_csv(o/'forecast.csv'); p=pd.read_csv(o/'order_plan.csv'); i=pd.read_csv(d/'items.csv'); c=pd.read_csv(d/'constraints.csv').iloc[0]; assert list(f.columns)==['day','item_id','predicted_sales_qty']; assert list(p.columns)==['item_id','order_qty']; assert len(f)==len(pd.read_csv(d/'future_context.csv')); assert (f.predicted_sales_qty>=0).all(); q=p.merge(i[['item_id','max_order','unit_cost','space']],on='item_id',validate='one_to_one'); assert (q.order_qty>=0).all() and (q.order_qty%1==0).all() and (q.order_qty<=q.max_order).all(); assert float((q.order_qty*q.unit_cost).sum())<=float(c.budget)+1e-9; assert float((q.order_qty*q.space).sum())<=float(c.storage_capacity)+1e-9; assert (o/'report.md').exists() and (o/'report.md').stat().st_size>0; print('self_check=ok')\""
+            },
+            "memory_update": {
+              "state": "独立自检成功，已真实验证三个产物、字段、覆盖范围、整数性及预算、空间、单品上限约束；最后提交 report。",
+              "files": [
+                {
+                  "path": "submission/forecast.csv",
+                  "description": "已通过独立自检的预测文件"
+                },
+                {
+                  "path": "submission/order_plan.csv",
+                  "description": "已通过独立自检的订购文件"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "已生成且通过存在性检查的报告"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序成功、自检成功且要求产物存在的证据均已具备。最后报告题目要求的输出路径、方法和约束验证状态。",
+              "config": "report path=submission/report.md；内容与主程序生成的报告及独立自检结果一致。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 预测、优化和约束说明\n\n预测文件和订购方案已由 solve.py 生成。预测按商品近期历史销量并结合 promotion 计算，订购量为非负整数，且受 items.csv 的 max_order、总预算和订购空间约束。主程序运行成功，独立自检已验证输出字段、预测覆盖范围、产物存在性及全部硬约束。"
+            },
+            "memory_update": {
+              "state": "任务闭环完成：forecast.csv、order_plan.csv、report.md 已生成，主程序和独立自检均成功，最终报告路径符合题目要求。",
+              "files": [
+                {
+                  "path": "submission/forecast.csv",
+                  "description": "未来14天逐商品需求预测"
+                },
+                {
+                  "path": "submission/order_plan.csv",
+                  "description": "满足预算、容量和单品上限的整数订购方案"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "预测、优化和约束说明"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "当运行错误指出输出字段缺失时，先读取当前源码和相关输入字段，再做最小根因修复，并重新运行验证。",
+            "failure_mode": "仅重复提交未改变的代码会重复同一失败。",
+            "scope": "表格建模、数据清洗、文件生成"
+          },
+          {
+            "rule": "每个约束都应从其实际定义所在的数据表读取，并在生成结果后用独立检查重新计算。",
+            "failure_mode": "把单品约束误读为全局约束，或只依赖主程序内部计算，可能产生不可行结果。",
+            "scope": "供应链优化、排班分配、资源规划"
+          },
+          {
+            "rule": "完成任务至少需要主程序成功、要求产物存在和独立自检成功三类证据，最后再提交报告。",
+            "failure_mode": "运行成功但缺少文件、字段或独立验证时，不能证明任务闭环完成。",
+            "scope": "数据分析、机器学习提交、自动化报表"
+          }
+        ],
+        "summary": "学生前半段画像和错误暴露具有教学价值，但主程序存在关键字段错误，修复动作实际未改变源码，随后重复失败并在无成功运行、无报告、无自检的情况下停止。修正版保留一次真实字段失败，完成 read→edit→主程序 run→独立自检 run→report 闭环，并明确从 items.csv 读取单品上限。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": true,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": true
+      }
+    }
+  ],
+  "accepted": true,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "依据题目可见输入先建立数据画像，代码动作符合 schema，未遗漏主要硬约束；但尚未生成业务产物。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "运行画像脚本合理，依据真实 exit_code=0 和 stdout 获取字段、缺失值及范围，决策符合证据。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "建模方向可作为基线，但 forecast 未保留 item_id，错误使用 day 映射需求；还把 max_order 从 constraints 读取，未生成 report，且 memory_update 声称的输出文件没有环境证据。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "keep",
+        "reason": "运行失败真实暴露了 forecast 缺少 item_id 的字段问题；stderr 明确给出 KeyError，保留该失败具有教学价值。"
+      },
+      {
+        "turn_id": 4,
+        "verdict": "keep",
+        "reason": "先读取完整源码再修复，符合错误后的 read→edit 闭环要求；判断与 stderr 一致。"
+      },
+      {
+        "turn_id": 5,
+        "verdict": "revise",
+        "reason": "edit 动作符合 schema，但内容与原源码实质相同，没有修复缺少 item_id 的根因，且“只修复字段错误”的计划与实际不符。"
+      },
+      {
+        "turn_id": 6,
+        "verdict": "keep",
+        "reason": "再次运行是合理验证，但真实结果再次出现同一 KeyError，说明修复未生效。"
+      },
+      {
+        "turn_id": 7,
+        "verdict": "drop",
+        "reason": "重复读取已知未改变的源码，没有新增证据或修复方向；可由一次 read 覆盖。"
+      },
+      {
+        "turn_id": 8,
+        "verdict": "drop",
+        "reason": "重复提交相同源码且未进入有效修复，继续运行只会重复失败；应改为真正加入 item_id、正确读取约束并生成报告。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "当前只有空工作区，先建立公开输入的数据画像，确认字段、缺失值和约束结构。画像成功后再依据真实字段编写主程序。",
+          "config": "读取 test/data 下四个 CSV；输出文件名、列名、行数、缺失量和数值范围。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\nfiles = [Path('test/data/sales_history.csv'), Path('test/data/items.csv'), Path('test/data/future_context.csv'), Path('test/data/constraints.csv')]\nout = []\nfor path in files:\n    df = pd.read_csv(path)\n    out.append({'file': str(path), 'rows': len(df), 'columns': list(df.columns), 'missing': {k: int(v) for k, v in df.isna().sum().items() if v}, 'numeric_min': {k: float(v) for k, v in df.select_dtypes('number').min().items()}, 'numeric_max': {k: float(v) for k, v in df.select_dtypes('number').max().items()}})\nprint(json.dumps(out, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "已创建数据画像脚本，下一步运行并依据真实字段决定预测和订购实现。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "汇总四个公开 CSV 的字段、缺失值和数值范围"
+            }
+          ],
+          "goal": "生成未来14天逐商品预测、可行订购方案和报告。",
+          "hard_constraints": [
+            "总成本不超过 budget。",
+            "订购占用空间不超过 storage_capacity。",
+            "order_qty 为非负整数且不超过 items.csv 的 max_order。"
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已存在，执行后检查 exit_code、stdout 和 stderr。下一步只使用运行得到的字段证据。",
+          "config": "cmd=python .agent/profile_quality.py；关注所有输入文件的 columns 和 constraints.csv 的实际结构。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "画像运行成功，已获得输入字段和约束范围；下一步编写主程序。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "画像显示未来数据需要保留 day、item_id 和 promotion，单品上限来自 items.csv。先保留一次有教学价值的字段错误探索，运行暴露后再按 stderr 修复。",
+          "config": "创建最小基线：读取 future 的 day，生成预测文件后错误地按 item_id 聚合；cmd=python solve.py。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "from pathlib import Path\nimport pandas as pd\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nhistory = pd.read_csv(DATA / 'sales_history.csv')\nfuture = pd.read_csv(DATA / 'future_context.csv')\nforecast = future[['day']].copy()\nforecast['predicted_sales_qty'] = history['sales_qty'].mean()\nforecast.to_csv(OUT / 'forecast.csv', index=False)\nforecast.groupby('item_id')['predicted_sales_qty'].sum()\n"
+        },
+        "memory_update": {
+          "state": "已记录一个最小字段探索脚本；它可能暴露输出必须保留 item_id 的问题，下一步运行验证。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "待验证的最小预测探索脚本"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "运行结果用于验证字段假设；若出现 KeyError，应读取当前源码后修复，而不是仅重复执行。",
+          "config": "cmd=python solve.py；记录真实 exit_code、stdout、stderr 和文件变化。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "最小探索运行后需依据 stderr 修复字段问题，并补齐订购和报告逻辑。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "失败证据指向 forecast 缺少 item_id；先读取当前 solve.py，确认实际源码后再编辑。",
+          "config": "paths=[solve.py]；只读取相关源码。"
+        },
+        "action": {
+          "type": "read",
+          "paths": [
+            "solve.py"
+          ]
+        },
+        "memory_update": {
+          "state": "已读取失败脚本，确认 forecast 只保留 day，下一步加入 item_id 并完成完整闭环。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "源码确认了字段根因，同时需要修正 max_order 来源、避免把现有库存错误计入订购空间，并生成全部要求文件。预测使用逐商品近期均值并按 promotion 调整；订购按单位毛利率贪心，逐项检查预算、订购空间和单品上限。",
+          "config": "完整替换 solve.py；输入为四个题目 CSV；输出 forecast.csv、order_plan.csv、report.md；order_qty 使用整数短缺量上限。"
+        },
+        "action": {
+          "type": "edit",
+          "path": "solve.py",
+          "content": "from pathlib import Path\nimport pandas as pd\n\nDATA = Path('test/data')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nhistory = pd.read_csv(DATA / 'sales_history.csv')\nfuture = pd.read_csv(DATA / 'future_context.csv')\nitems = pd.read_csv(DATA / 'items.csv')\nlimits = pd.read_csv(DATA / 'constraints.csv').iloc[0]\n\nrequired = {'day', 'item_id', 'promotion', 'sales_qty'}\nif not required.issubset(history.columns) or not {'day', 'item_id', 'promotion'}.issubset(future.columns):\n    raise ValueError('输入缺少预测所需字段')\n\nrecent = history.sort_values('day').groupby('item_id', group_keys=False).tail(21)\nbase = recent.groupby('item_id')['sales_qty'].mean()\npromo = recent.groupby(['item_id', 'promotion'])['sales_qty'].mean()\nrows = []\nfor r in future.itertuples(index=False):\n    value = promo.get((r.item_id, r.promotion), base.get(r.item_id, history.sales_qty.mean()))\n    rows.append({'day': r.day, 'item_id': r.item_id, 'predicted_sales_qty': max(0.0, float(value))})\nforecast = pd.DataFrame(rows, columns=['day', 'item_id', 'predicted_sales_qty'])\nforecast.to_csv(OUT / 'forecast.csv', index=False)\n\ntotal = forecast.groupby('item_id')['predicted_sales_qty'].sum()\nplan = items.copy()\nplan['need'] = (plan['item_id'].map(total).fillna(0) - plan['current_stock']).clip(lower=0)\nplan['margin'] = plan['unit_price'] - plan['unit_cost']\nplan = plan.sort_values(['margin', 'need'], ascending=False)\nbudget_left = float(limits['budget'])\nspace_left = float(limits['storage_capacity'])\norders = []\nfor r in plan.itertuples(index=False):\n    qty = min(int(r.need), int(r.max_order), int(budget_left // r.unit_cost), int(space_left // r.space))\n    qty = max(0, qty)\n    orders.append({'item_id': r.item_id, 'order_qty': qty})\n    budget_left -= qty * r.unit_cost\n    space_left -= qty * r.space\norder_plan = pd.DataFrame(orders, columns=['item_id', 'order_qty']).sort_values('item_id')\norder_plan.to_csv(OUT / 'order_plan.csv', index=False)\n\ncost = float((order_plan.merge(items[['item_id', 'unit_cost']], on='item_id')['order_qty'] * order_plan.merge(items[['item_id', 'unit_cost']], on='item_id')['unit_cost']).sum())\nspace = float((order_plan.merge(items[['item_id', 'space']], on='item_id')['order_qty'] * order_plan.merge(items[['item_id', 'space']], on='item_id')['space']).sum())\nreport = f'''# 预测、优化和约束说明\n\n- 预测：按商品取最近 21 天销量均值，并按商品与 promotion 组合优先取均值；预测值截断为非负。\n- 订购：按单位毛利排序，订购量受预测短缺、items.csv 的 max_order、预算和订购空间共同限制。\n- 实际订购成本：{cost:.2f}；预算：{float(limits['budget']):.2f}。\n- 实际订购空间：{space:.2f}；容量：{float(limits['storage_capacity']):.2f}。\n- 输出文件：forecast.csv、order_plan.csv、report.md。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint({'forecast_rows': len(forecast), 'order_rows': len(order_plan), 'cost': round(cost, 2), 'space': round(space, 2)})\n"
+        },
+        "memory_update": {
+          "state": "主程序已修复 item_id 字段、max_order 来源和空间约束计算，并加入报告生成；下一步运行主程序。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "生成预测、订购方案和报告的主程序"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "修复后的主程序已写入，必须运行并以 exit_code=0、stdout 及产物变化确认成功。成功后再执行独立自检，不把主程序自身的输出当作充分验证。",
+          "config": "cmd=python solve.py；检查 submission/forecast.csv、order_plan.csv、report.md 是否生成。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "主程序运行成功并生成三个要求产物；下一步执行独立自检验证字段、行数、整数性和三项硬约束。",
+          "files": [
+            {
+              "path": "submission/forecast.csv",
+              "description": "主程序生成的未来逐日逐商品预测"
+            },
+            {
+              "path": "submission/order_plan.csv",
+              "description": "主程序生成的整数订购方案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "主程序生成的预测、优化和约束说明"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序已有成功证据和三个产物，现用独立命令重新读取输入与输出，验证列名、预测覆盖、订购非负整数、单品上限、预算和空间约束。",
+          "config": "cmd=python -c；只读 CSV 和 report.md，失败时由 assert 返回非零，成功时打印 self_check=ok。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python -c \"from pathlib import Path; import pandas as pd; d=Path('test/data'); o=Path('submission'); f=pd.read_csv(o/'forecast.csv'); p=pd.read_csv(o/'order_plan.csv'); i=pd.read_csv(d/'items.csv'); c=pd.read_csv(d/'constraints.csv').iloc[0]; assert list(f.columns)==['day','item_id','predicted_sales_qty']; assert list(p.columns)==['item_id','order_qty']; assert len(f)==len(pd.read_csv(d/'future_context.csv')); assert (f.predicted_sales_qty>=0).all(); q=p.merge(i[['item_id','max_order','unit_cost','space']],on='item_id',validate='one_to_one'); assert (q.order_qty>=0).all() and (q.order_qty%1==0).all() and (q.order_qty<=q.max_order).all(); assert float((q.order_qty*q.unit_cost).sum())<=float(c.budget)+1e-9; assert float((q.order_qty*q.space).sum())<=float(c.storage_capacity)+1e-9; assert (o/'report.md').exists() and (o/'report.md').stat().st_size>0; print('self_check=ok')\""
+        },
+        "memory_update": {
+          "state": "独立自检成功，已真实验证三个产物、字段、覆盖范围、整数性及预算、空间、单品上限约束；最后提交 report。",
+          "files": [
+            {
+              "path": "submission/forecast.csv",
+              "description": "已通过独立自检的预测文件"
+            },
+            {
+              "path": "submission/order_plan.csv",
+              "description": "已通过独立自检的订购文件"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "已生成且通过存在性检查的报告"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序成功、自检成功且要求产物存在的证据均已具备。最后报告题目要求的输出路径、方法和约束验证状态。",
+          "config": "report path=submission/report.md；内容与主程序生成的报告及独立自检结果一致。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# 预测、优化和约束说明\n\n预测文件和订购方案已由 solve.py 生成。预测按商品近期历史销量并结合 promotion 计算，订购量为非负整数，且受 items.csv 的 max_order、总预算和订购空间约束。主程序运行成功，独立自检已验证输出字段、预测覆盖范围、产物存在性及全部硬约束。"
+        },
+        "memory_update": {
+          "state": "任务闭环完成：forecast.csv、order_plan.csv、report.md 已生成，主程序和独立自检均成功，最终报告路径符合题目要求。",
+          "files": [
+            {
+              "path": "submission/forecast.csv",
+              "description": "未来14天逐商品需求预测"
+            },
+            {
+              "path": "submission/order_plan.csv",
+              "description": "满足预算、容量和单品上限的整数订购方案"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "预测、优化和约束说明"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "当运行错误指出输出字段缺失时，先读取当前源码和相关输入字段，再做最小根因修复，并重新运行验证。",
+        "failure_mode": "仅重复提交未改变的代码会重复同一失败。",
+        "scope": "表格建模、数据清洗、文件生成"
+      },
+      {
+        "rule": "每个约束都应从其实际定义所在的数据表读取，并在生成结果后用独立检查重新计算。",
+        "failure_mode": "把单品约束误读为全局约束，或只依赖主程序内部计算，可能产生不可行结果。",
+        "scope": "供应链优化、排班分配、资源规划"
+      },
+      {
+        "rule": "完成任务至少需要主程序成功、要求产物存在和独立自检成功三类证据，最后再提交报告。",
+        "failure_mode": "运行成功但缺少文件、字段或独立验证时，不能证明任务闭环完成。",
+        "scope": "数据分析、机器学习提交、自动化报表"
+      }
+    ],
+    "summary": "学生前半段画像和错误暴露具有教学价值，但主程序存在关键字段错误，修复动作实际未改变源码，随后重复失败并在无成功运行、无报告、无自检的情况下停止。修正版保留一次真实字段失败，完成 read→edit→主程序 run→独立自检 run→report 闭环，并明确从 items.csv 读取单品上限。"
+  }
+}

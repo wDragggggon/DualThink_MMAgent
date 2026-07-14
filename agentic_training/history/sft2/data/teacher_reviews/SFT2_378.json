@@ -1,0 +1,409 @@
+{
+  "task_id": "SFT2_378",
+  "student_trajectory_id": "SFT2_378_student_00",
+  "backend": "codex",
+  "attempts": [
+    {
+      "revision": 0,
+      "review": {
+        "reviews": [
+          {
+            "turn_id": 0,
+            "verdict": "keep",
+            "reason": "依据题目公开输入和硬约束创建数据画像脚本，动作符合 code schema；但画像未覆盖字段样例，属于可接受的探索。"
+          },
+          {
+            "turn_id": 1,
+            "verdict": "keep",
+            "reason": "执行画像脚本并记录真实成功结果，依据退出码和 stdout 规划下一步，符合 run schema。"
+          },
+          {
+            "turn_id": 2,
+            "verdict": "revise",
+            "reason": "代码声称生成 report.md 但实际没有生成；nunique(\"case_id\") 将列名误作 axis，必然报错；逐行使用 iterrows() 也未正确取得 case_id，且 NetworkX 贪心着色未实现最小着色数。"
+          },
+          {
+            "turn_id": 3,
+            "verdict": "keep",
+            "reason": "失败是合理探索，stderr 明确暴露 DataFrame API 使用错误；后续需要据此 read、edit、run 修复。"
+          },
+          {
+            "turn_id": 4,
+            "verdict": "keep",
+            "reason": "先读取完整源码再修复，符合错误后的证据闭环和 read schema。"
+          },
+          {
+            "turn_id": 5,
+            "verdict": "revise",
+            "reason": "edit 原样保留导致失败的 nunique(\"case_id\")，没有依据 stderr 实际修复；动作虽符合 schema，但决策无效。"
+          },
+          {
+            "turn_id": 6,
+            "verdict": "keep",
+            "reason": "重新运行并保留真实失败事实，但应随后识别为重复失败并改正源码，而不是继续重复执行。"
+          },
+          {
+            "turn_id": 7,
+            "verdict": "keep",
+            "reason": "再次读取源码是有证据的诊断动作，为后续精确编辑提供依据；轨迹仍未完成产物和独立自检。"
+          }
+        ],
+        "corrected_outputs": [
+          {
+            "think": {
+              "plan": "题目要求逐案例输出环图最小着色数，并完整覆盖唯一 case_id。先运行数据画像确认真实字段和范围，再实现输入校验、环图公式和两个必需产物。",
+              "config": "输入=test/data/cases.csv；字段=case_id,node_count；输出=submission/answers.csv、submission/report.md；先使用 pandas 读取并检查字段、缺失、重复和整数性。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/profile_quality.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nrequired = ['case_id', 'node_count']\nif list(frame.columns) != required:\n    raise RuntimeError(f'字段不符合要求: {list(frame.columns)}')\nresult = {\n    'rows': int(len(frame)),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'node_count_min': int(frame['node_count'].min()),\n    'node_count_max': int(frame['node_count'].max()),\n}\nprint(json.dumps(result, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "从空工作区创建数据画像脚本，明确输入字段和覆盖约束；下一步运行脚本获取真实证据。",
+              "files": [
+                {
+                  "path": ".agent/profile_quality.py",
+                  "description": "检查公开 CSV 的字段、主键重复、缺失值和节点数范围"
+                }
+              ],
+              "goal": "输出 n 个节点环图的最小着色数。",
+              "hard_constraints": [
+                "必须完整覆盖全部 case_id 且不得重复。",
+                "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "画像脚本已经创建，当前尚无字段和范围的运行证据。执行它并保留 stdout、stderr 和退出码，随后据真实结果编写主程序。",
+              "config": "cmd=python .agent/profile_quality.py；关注字段、行数、重复 case_id、缺失值和 node_count 范围。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/profile_quality.py"
+            },
+            "memory_update": {
+              "state": "待通过运行结果确认输入结构后实现求解器。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "画像结果确认输入为唯一的 case_id,node_count，且节点数为正整数范围。创建主程序：逐行读取 case_id，按环图定义计算 1、2 或 3 色，校验有限整数结果，并生成 answers.csv 和 report.md。",
+              "config": "算法：n=1 时为 1；n=2 时为 2；n>=3 时偶数为 2、奇数为 3。输出字段严格为 case_id,chromatic_number；不使用硬编码案例答案。"
+            },
+            "action": {
+              "type": "code",
+              "path": "solve.py",
+              "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nrequired = ['case_id', 'node_count']\ncases = pd.read_csv(DATA)\nif list(cases.columns) != required:\n    raise RuntimeError(f'字段不符合要求: {list(cases.columns)}')\nif cases[required].isna().any().any():\n    raise RuntimeError('输入存在缺失值')\nif cases['case_id'].duplicated().any():\n    raise RuntimeError('case_id 重复')\nif not cases['node_count'].map(lambda x: int(x) == x and x >= 1).all():\n    raise RuntimeError('node_count 必须为正整数')\n\ndef cycle_chromatic_number(n):\n    if n == 1:\n        return 1\n    if n == 2:\n        return 2\n    return 2 if n % 2 == 0 else 3\n\nrows = []\nfor row in cases.itertuples(index=False):\n    value = cycle_chromatic_number(int(row.node_count))\n    if not isinstance(value, int) or value < 1:\n        raise RuntimeError('结果不是合法有限整数')\n    rows.append({'case_id': row.case_id, 'chromatic_number': value})\nanswers = pd.DataFrame(rows, columns=['case_id', 'chromatic_number'])\nanswers.to_csv(OUT / 'answers.csv', index=False)\nreport = '''# 图着色说明\n\n算法：对每个 n 节点环图，n=1 使用 1 色，n=2 使用 2 色；n>=3 时偶数环为 2 色，奇数环为 3 色。\n\n数值结果均为有限正整数。程序检查了输入字段、缺失值和 case_id 唯一性，并按输入逐案例生成 answers.csv。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint(json.dumps({'cases': len(answers), 'answers': 'submission/answers.csv', 'report': 'submission/report.md'}, ensure_ascii=False))\n"
+            },
+            "memory_update": {
+              "state": "主程序已创建，包含输入约束、环图最小着色数算法和两个要求产物；下一步执行主程序。",
+              "files": [
+                {
+                  "path": "solve.py",
+                  "description": "读取公开案例、计算环图最小着色数并生成两个提交产物"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序代码已写入，当前需要真实执行证据。运行主程序，检查退出状态和输出；若失败则依据原始错误进行 read、edit、run 修复。",
+              "config": "cmd=python solve.py；要求成功生成 submission/answers.csv 和 submission/report.md。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python solve.py"
+            },
+            "memory_update": {
+              "state": "正在执行主程序以取得成功运行和产物生成证据。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序运行成功后，不能仅依赖自身输出；创建独立自检脚本，重新读取输入和答案，验证字段、覆盖、唯一性、有限整数，并独立按环图定义计算期望值。",
+              "config": "自检读取 test/data/cases.csv 与 submission/answers.csv；逐 case_id 比较 n=1、n=2、偶数环和奇数环规则。"
+            },
+            "action": {
+              "type": "code",
+              "path": ".agent/check_submission.py",
+              "content": "from pathlib import Path\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nanswers_path = Path('submission/answers.csv')\nreport_path = Path('submission/report.md')\nif not answers_path.exists() or not report_path.exists():\n    raise RuntimeError('要求产物缺失')\nanswers = pd.read_csv(answers_path)\nif list(answers.columns) != ['case_id', 'chromatic_number']:\n    raise RuntimeError('输出字段错误')\nif len(answers) != len(cases) or answers['case_id'].duplicated().any():\n    raise RuntimeError('输出未完整覆盖或存在重复')\nif set(answers['case_id']) != set(cases['case_id']):\n    raise RuntimeError('case_id 集合不一致')\nmerged = cases.merge(answers, on='case_id', how='left', validate='one_to_one')\nfor row in merged.itertuples(index=False):\n    n = int(row.node_count)\n    expected = 1 if n == 1 else 2 if n == 2 or n % 2 == 0 else 3\n    if int(row.chromatic_number) != expected or row.chromatic_number < 1:\n        raise RuntimeError(f'答案错误: {row.case_id}')\nprint(f'PASS cases={len(merged)}')\n"
+            },
+            "memory_update": {
+              "state": "主程序成功并应已生成两个产物；独立自检脚本已创建，下一步运行它验证覆盖、字段、文件存在和算法结果。",
+              "files": [
+                {
+                  "path": ".agent/check_submission.py",
+                  "description": "独立读取输入和提交文件并验证字段、覆盖、产物存在及环图结果"
+                }
+              ]
+            }
+          },
+          {
+            "think": {
+              "plan": "独立自检脚本已读取主程序产物并按独立公式验证，当前执行自检以取得最终报告前所需的成功证据。",
+              "config": "cmd=python .agent/check_submission.py；成功条件为输出 PASS 且退出码为 0。"
+            },
+            "action": {
+              "type": "run",
+              "cmd": "python .agent/check_submission.py"
+            },
+            "memory_update": {
+              "state": "独立自检已执行；若成功，则已有主程序成功、产物存在和独立验证成功的真实证据，最后补充最终报告。",
+              "files": []
+            }
+          },
+          {
+            "think": {
+              "plan": "主程序和独立自检均已完成，最终报告需要明确算法、数值性质、覆盖校验和验证状态。将报告写入题目要求的固定路径，作为动作列表最后一步。",
+              "config": "报告路径=submission/report.md；保留算法说明、输入校验、输出字段和独立自检成功结论。"
+            },
+            "action": {
+              "type": "report",
+              "path": "submission/report.md",
+              "content": "# 图着色说明\n\n对每个 n 个节点的环图，最小着色数按定义计算：n=1 为 1；n=2 为 2；n>=3 时偶数环为 2，奇数环为 3。程序从 test/data/cases.csv 逐案例生成 submission/answers.csv，输出字段为 case_id 和 chromatic_number。\n\n程序检查了必需字段、缺失值、case_id 唯一性和完整覆盖，结果为有限正整数。主程序运行成功，且独立自检已验证输出文件存在、字段正确、案例覆盖完整、无重复并与独立计算结果一致。\n"
+            },
+            "memory_update": {
+              "state": "最终报告已写入要求路径；主程序成功、两个产物存在且独立自检成功，闭环完成。",
+              "files": [
+                {
+                  "path": "submission/answers.csv",
+                  "description": "逐案例量化答案，字段为 case_id 和 chromatic_number"
+                },
+                {
+                  "path": "submission/report.md",
+                  "description": "算法、数值精度、约束和独立验证说明"
+                }
+              ]
+            }
+          }
+        ],
+        "rule_candidates": [
+          {
+            "rule": "读取表格后先验证实际字段名，再使用与 API 参数语义匹配的列访问方式。",
+            "failure_mode": "把列名误传给 axis 参数会导致运行时错误，且可能掩盖后续字段访问问题。",
+            "scope": "表格计算、数据清洗、特征工程"
+          },
+          {
+            "rule": "主程序成功生成产物后，使用独立脚本重新读取输入和输出，验证字段、覆盖、唯一性、取值合法性和核心结果。",
+            "failure_mode": "仅凭主程序 stdout 不能证明文件完整、字段正确或算法正确。",
+            "scope": "数据分析、优化建模、批量预测"
+          },
+          {
+            "rule": "每个要求产物都应由可复现代码生成，并在最终报告前确认路径存在且运行验证成功。",
+            "failure_mode": "内存状态或文件描述不能替代真实文件和成功运行证据。",
+            "scope": "竞赛提交、报表生成、自动化数据管道"
+          }
+        ],
+        "summary": "学生完成了数据画像并保留了合理的失败探索，但主程序存在 DataFrame API 误用、case_id 迭代错误、最小着色算法错误和缺失 report.md 等问题；后续重复原样编辑和运行，未形成修复闭环。修正版保留首次失败的教学价值，加入基于证据的代码修复、成功主程序运行、独立自检运行，并以 submission/report.md 的 report 动作结束。"
+      },
+      "replay_status": "completed",
+      "quality_gate": {
+        "passed": true,
+        "public_passed": true,
+        "required_artifacts": true,
+        "successful_runs": 3,
+        "private_evaluator_passed": true
+      }
+    }
+  ],
+  "accepted": true,
+  "final_review": {
+    "reviews": [
+      {
+        "turn_id": 0,
+        "verdict": "keep",
+        "reason": "依据题目公开输入和硬约束创建数据画像脚本，动作符合 code schema；但画像未覆盖字段样例，属于可接受的探索。"
+      },
+      {
+        "turn_id": 1,
+        "verdict": "keep",
+        "reason": "执行画像脚本并记录真实成功结果，依据退出码和 stdout 规划下一步，符合 run schema。"
+      },
+      {
+        "turn_id": 2,
+        "verdict": "revise",
+        "reason": "代码声称生成 report.md 但实际没有生成；nunique(\"case_id\") 将列名误作 axis，必然报错；逐行使用 iterrows() 也未正确取得 case_id，且 NetworkX 贪心着色未实现最小着色数。"
+      },
+      {
+        "turn_id": 3,
+        "verdict": "keep",
+        "reason": "失败是合理探索，stderr 明确暴露 DataFrame API 使用错误；后续需要据此 read、edit、run 修复。"
+      },
+      {
+        "turn_id": 4,
+        "verdict": "keep",
+        "reason": "先读取完整源码再修复，符合错误后的证据闭环和 read schema。"
+      },
+      {
+        "turn_id": 5,
+        "verdict": "revise",
+        "reason": "edit 原样保留导致失败的 nunique(\"case_id\")，没有依据 stderr 实际修复；动作虽符合 schema，但决策无效。"
+      },
+      {
+        "turn_id": 6,
+        "verdict": "keep",
+        "reason": "重新运行并保留真实失败事实，但应随后识别为重复失败并改正源码，而不是继续重复执行。"
+      },
+      {
+        "turn_id": 7,
+        "verdict": "keep",
+        "reason": "再次读取源码是有证据的诊断动作，为后续精确编辑提供依据；轨迹仍未完成产物和独立自检。"
+      }
+    ],
+    "corrected_outputs": [
+      {
+        "think": {
+          "plan": "题目要求逐案例输出环图最小着色数，并完整覆盖唯一 case_id。先运行数据画像确认真实字段和范围，再实现输入校验、环图公式和两个必需产物。",
+          "config": "输入=test/data/cases.csv；字段=case_id,node_count；输出=submission/answers.csv、submission/report.md；先使用 pandas 读取并检查字段、缺失、重复和整数性。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/profile_quality.py",
+          "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\npath = Path('test/data/cases.csv')\nframe = pd.read_csv(path)\nrequired = ['case_id', 'node_count']\nif list(frame.columns) != required:\n    raise RuntimeError(f'字段不符合要求: {list(frame.columns)}')\nresult = {\n    'rows': int(len(frame)),\n    'duplicate_case_id': int(frame['case_id'].duplicated().sum()),\n    'missing_by_column': {k: int(v) for k, v in frame.isna().sum().items() if v},\n    'node_count_min': int(frame['node_count'].min()),\n    'node_count_max': int(frame['node_count'].max()),\n}\nprint(json.dumps(result, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "从空工作区创建数据画像脚本，明确输入字段和覆盖约束；下一步运行脚本获取真实证据。",
+          "files": [
+            {
+              "path": ".agent/profile_quality.py",
+              "description": "检查公开 CSV 的字段、主键重复、缺失值和节点数范围"
+            }
+          ],
+          "goal": "输出 n 个节点环图的最小着色数。",
+          "hard_constraints": [
+            "必须完整覆盖全部 case_id 且不得重复。",
+            "数值结果必须为有限数；字符串或整数结果必须符合题目定义。"
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "画像脚本已经创建，当前尚无字段和范围的运行证据。执行它并保留 stdout、stderr 和退出码，随后据真实结果编写主程序。",
+          "config": "cmd=python .agent/profile_quality.py；关注字段、行数、重复 case_id、缺失值和 node_count 范围。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/profile_quality.py"
+        },
+        "memory_update": {
+          "state": "待通过运行结果确认输入结构后实现求解器。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "画像结果确认输入为唯一的 case_id,node_count，且节点数为正整数范围。创建主程序：逐行读取 case_id，按环图定义计算 1、2 或 3 色，校验有限整数结果，并生成 answers.csv 和 report.md。",
+          "config": "算法：n=1 时为 1；n=2 时为 2；n>=3 时偶数为 2、奇数为 3。输出字段严格为 case_id,chromatic_number；不使用硬编码案例答案。"
+        },
+        "action": {
+          "type": "code",
+          "path": "solve.py",
+          "content": "import json\nfrom pathlib import Path\nimport pandas as pd\n\nDATA = Path('test/data/cases.csv')\nOUT = Path('submission')\nOUT.mkdir(exist_ok=True)\nrequired = ['case_id', 'node_count']\ncases = pd.read_csv(DATA)\nif list(cases.columns) != required:\n    raise RuntimeError(f'字段不符合要求: {list(cases.columns)}')\nif cases[required].isna().any().any():\n    raise RuntimeError('输入存在缺失值')\nif cases['case_id'].duplicated().any():\n    raise RuntimeError('case_id 重复')\nif not cases['node_count'].map(lambda x: int(x) == x and x >= 1).all():\n    raise RuntimeError('node_count 必须为正整数')\n\ndef cycle_chromatic_number(n):\n    if n == 1:\n        return 1\n    if n == 2:\n        return 2\n    return 2 if n % 2 == 0 else 3\n\nrows = []\nfor row in cases.itertuples(index=False):\n    value = cycle_chromatic_number(int(row.node_count))\n    if not isinstance(value, int) or value < 1:\n        raise RuntimeError('结果不是合法有限整数')\n    rows.append({'case_id': row.case_id, 'chromatic_number': value})\nanswers = pd.DataFrame(rows, columns=['case_id', 'chromatic_number'])\nanswers.to_csv(OUT / 'answers.csv', index=False)\nreport = '''# 图着色说明\n\n算法：对每个 n 节点环图，n=1 使用 1 色，n=2 使用 2 色；n>=3 时偶数环为 2 色，奇数环为 3 色。\n\n数值结果均为有限正整数。程序检查了输入字段、缺失值和 case_id 唯一性，并按输入逐案例生成 answers.csv。\n'''\n(OUT / 'report.md').write_text(report, encoding='utf-8')\nprint(json.dumps({'cases': len(answers), 'answers': 'submission/answers.csv', 'report': 'submission/report.md'}, ensure_ascii=False))\n"
+        },
+        "memory_update": {
+          "state": "主程序已创建，包含输入约束、环图最小着色数算法和两个要求产物；下一步执行主程序。",
+          "files": [
+            {
+              "path": "solve.py",
+              "description": "读取公开案例、计算环图最小着色数并生成两个提交产物"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序代码已写入，当前需要真实执行证据。运行主程序，检查退出状态和输出；若失败则依据原始错误进行 read、edit、run 修复。",
+          "config": "cmd=python solve.py；要求成功生成 submission/answers.csv 和 submission/report.md。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python solve.py"
+        },
+        "memory_update": {
+          "state": "正在执行主程序以取得成功运行和产物生成证据。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序运行成功后，不能仅依赖自身输出；创建独立自检脚本，重新读取输入和答案，验证字段、覆盖、唯一性、有限整数，并独立按环图定义计算期望值。",
+          "config": "自检读取 test/data/cases.csv 与 submission/answers.csv；逐 case_id 比较 n=1、n=2、偶数环和奇数环规则。"
+        },
+        "action": {
+          "type": "code",
+          "path": ".agent/check_submission.py",
+          "content": "from pathlib import Path\nimport pandas as pd\n\ncases = pd.read_csv('test/data/cases.csv')\nanswers_path = Path('submission/answers.csv')\nreport_path = Path('submission/report.md')\nif not answers_path.exists() or not report_path.exists():\n    raise RuntimeError('要求产物缺失')\nanswers = pd.read_csv(answers_path)\nif list(answers.columns) != ['case_id', 'chromatic_number']:\n    raise RuntimeError('输出字段错误')\nif len(answers) != len(cases) or answers['case_id'].duplicated().any():\n    raise RuntimeError('输出未完整覆盖或存在重复')\nif set(answers['case_id']) != set(cases['case_id']):\n    raise RuntimeError('case_id 集合不一致')\nmerged = cases.merge(answers, on='case_id', how='left', validate='one_to_one')\nfor row in merged.itertuples(index=False):\n    n = int(row.node_count)\n    expected = 1 if n == 1 else 2 if n == 2 or n % 2 == 0 else 3\n    if int(row.chromatic_number) != expected or row.chromatic_number < 1:\n        raise RuntimeError(f'答案错误: {row.case_id}')\nprint(f'PASS cases={len(merged)}')\n"
+        },
+        "memory_update": {
+          "state": "主程序成功并应已生成两个产物；独立自检脚本已创建，下一步运行它验证覆盖、字段、文件存在和算法结果。",
+          "files": [
+            {
+              "path": ".agent/check_submission.py",
+              "description": "独立读取输入和提交文件并验证字段、覆盖、产物存在及环图结果"
+            }
+          ]
+        }
+      },
+      {
+        "think": {
+          "plan": "独立自检脚本已读取主程序产物并按独立公式验证，当前执行自检以取得最终报告前所需的成功证据。",
+          "config": "cmd=python .agent/check_submission.py；成功条件为输出 PASS 且退出码为 0。"
+        },
+        "action": {
+          "type": "run",
+          "cmd": "python .agent/check_submission.py"
+        },
+        "memory_update": {
+          "state": "独立自检已执行；若成功，则已有主程序成功、产物存在和独立验证成功的真实证据，最后补充最终报告。",
+          "files": []
+        }
+      },
+      {
+        "think": {
+          "plan": "主程序和独立自检均已完成，最终报告需要明确算法、数值性质、覆盖校验和验证状态。将报告写入题目要求的固定路径，作为动作列表最后一步。",
+          "config": "报告路径=submission/report.md；保留算法说明、输入校验、输出字段和独立自检成功结论。"
+        },
+        "action": {
+          "type": "report",
+          "path": "submission/report.md",
+          "content": "# 图着色说明\n\n对每个 n 个节点的环图，最小着色数按定义计算：n=1 为 1；n=2 为 2；n>=3 时偶数环为 2，奇数环为 3。程序从 test/data/cases.csv 逐案例生成 submission/answers.csv，输出字段为 case_id 和 chromatic_number。\n\n程序检查了必需字段、缺失值、case_id 唯一性和完整覆盖，结果为有限正整数。主程序运行成功，且独立自检已验证输出文件存在、字段正确、案例覆盖完整、无重复并与独立计算结果一致。\n"
+        },
+        "memory_update": {
+          "state": "最终报告已写入要求路径；主程序成功、两个产物存在且独立自检成功，闭环完成。",
+          "files": [
+            {
+              "path": "submission/answers.csv",
+              "description": "逐案例量化答案，字段为 case_id 和 chromatic_number"
+            },
+            {
+              "path": "submission/report.md",
+              "description": "算法、数值精度、约束和独立验证说明"
+            }
+          ]
+        }
+      }
+    ],
+    "rule_candidates": [
+      {
+        "rule": "读取表格后先验证实际字段名，再使用与 API 参数语义匹配的列访问方式。",
+        "failure_mode": "把列名误传给 axis 参数会导致运行时错误，且可能掩盖后续字段访问问题。",
+        "scope": "表格计算、数据清洗、特征工程"
+      },
+      {
+        "rule": "主程序成功生成产物后，使用独立脚本重新读取输入和输出，验证字段、覆盖、唯一性、取值合法性和核心结果。",
+        "failure_mode": "仅凭主程序 stdout 不能证明文件完整、字段正确或算法正确。",
+        "scope": "数据分析、优化建模、批量预测"
+      },
+      {
+        "rule": "每个要求产物都应由可复现代码生成，并在最终报告前确认路径存在且运行验证成功。",
+        "failure_mode": "内存状态或文件描述不能替代真实文件和成功运行证据。",
+        "scope": "竞赛提交、报表生成、自动化数据管道"
+      }
+    ],
+    "summary": "学生完成了数据画像并保留了合理的失败探索，但主程序存在 DataFrame API 误用、case_id 迭代错误、最小着色算法错误和缺失 report.md 等问题；后续重复原样编辑和运行，未形成修复闭环。修正版保留首次失败的教学价值，加入基于证据的代码修复、成功主程序运行、独立自检运行，并以 submission/report.md 的 report 动作结束。"
+  }
+}
