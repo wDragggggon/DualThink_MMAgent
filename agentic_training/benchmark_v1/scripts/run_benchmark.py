@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import sys
 import time
@@ -16,21 +15,26 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[3]
 BENCH_ROOT = ROOT / "agentic_training/benchmark_v1"
 SFT2_SCRIPTS = ROOT / "agentic_training/sft2_pipeline/scripts"
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(SFT2_SCRIPTS))
+
+from agentic_training.harness import (  # noqa: E402
+    AgentSession,
+    HarnessError,
+    MemoryStateError,
+    ProtocolError,
+    RuntimeConfig,
+    SandboxConfig,
+    validate_action_output,
+)
 
 from common import (  # noqa: E402
     OpenAICompatibleClient,
-    execute_public_action,
     extract_json_object,
-    make_workspace,
-    model_input,
     read_json,
     system_prompt,
-    update_summary,
-    validate_action_output,
     write_json,
 )
-from rollout_student import report_preconditions, required_artifacts_exist  # noqa: E402
 
 
 def run_task(
@@ -42,25 +46,29 @@ def run_task(
 ) -> dict[str, Any]:
     task_id = task_meta["task_id"]
     task_dir = public_root / task_id
-    problem = read_json(task_dir / "test/test.json")
     task_run_root = run_root / "tasks" / task_id
-    workspace = make_workspace(task_dir, task_run_root)
-    summary = None
-    latest_obs = None
-    source_context = None
-    descriptions: dict[str, str] = {}
-    events: list[dict[str, Any]] = []
     invalid_attempts: list[dict[str, Any]] = []
-    terminal = "max_turns"
-    no_progress = 0
     max_turns = int(config["max_turns"][task_meta["difficulty"]])
+    session = AgentSession.create(
+        task_dir,
+        task_run_root,
+        config=RuntimeConfig(
+            max_turns=max_turns,
+            no_progress_limit=5,
+            sandbox=SandboxConfig.from_env(timeout_sec=int(config["run_timeout_sec"])),
+        ),
+        overwrite=True,
+    )
     started = time.monotonic()
 
-    for turn_id in range(max_turns):
-        current_input = model_input(problem, summary, latest_obs, source_context)
+    while (
+        session.state["terminal_status"] == "running"
+        and session.state["turn_id"] < session.config.max_turns
+    ):
+        turn_id = session.state["turn_id"]
         messages = [
             {"role": "system", "content": system_prompt()},
-            {"role": "user", "content": json.dumps(current_input, ensure_ascii=False)},
+            {"role": "user", "content": json.dumps(session.current_input(), ensure_ascii=False)},
         ]
         output = None
         for retry in range(2):
@@ -75,96 +83,36 @@ def run_task(
                 validate_action_output(candidate)
                 output = candidate
                 break
-            except (json.JSONDecodeError, ValueError) as exc:
+            except (json.JSONDecodeError, ValueError, HarnessError) as exc:
                 invalid_attempts.append({"turn_id": turn_id, "retry": retry, "error": str(exc), "raw": raw[:4000]})
                 messages.extend([
                     {"role": "assistant", "content": raw},
                     {"role": "user", "content": f"上一输出无法执行：{exc}。状态不变，只重新输出一个符合 schema 的 JSON 对象。"},
                 ])
         if output is None:
-            terminal = "schema_failure"
+            session.mark_terminal("schema_failure", "model failed schema correction")
             break
-
-        action = output["action"]
-        protocol_error = None
-        if source_context is not None and action["type"] != "edit":
-            protocol_error = "source_context is present; edit is required"
-        elif action["type"] == "read" and (latest_obs is None or latest_obs.get("ok", True)):
-            protocol_error = "read requires a failed latest_obs"
-        elif action["type"] == "edit" and action.get("path") not in {
-            item["path"] for item in (source_context or {}).get("files", [])
-        }:
-            protocol_error = "edit target is absent from source_context"
-        if protocol_error:
-            invalid_attempts.append({"turn_id": turn_id, "error": protocol_error, "output": output})
-            terminal = "protocol_failure"
-            break
-
-        if action["type"] == "report":
-            allowed, reason = report_preconditions(events, workspace, problem)
-            if not allowed:
-                observation = {"action": "report", "ok": False, "results": {"stderr": f"ReportPreconditionError: {reason}"}}
-                changed, read_context = [], None
-            else:
-                observation, changed, read_context = execute_public_action(workspace, action, config["run_timeout_sec"])
-        else:
-            observation, changed, read_context = execute_public_action(workspace, action, config["run_timeout_sec"])
-
-        for item in output["memory_update"].get("files", []):
-            descriptions[item["path"]] = item["description"]
-        event = {
-            "turn_id": turn_id,
-            "input": current_input,
-            "output": output,
-            "environment_result": observation,
-            "files_changed": changed,
-        }
-        events.append(event)
         try:
-            summary = update_summary(summary, output, observation, changed, descriptions, turn_id + 1)
-        except ValueError as exc:
+            session.step(output)
+        except ProtocolError as exc:
             invalid_attempts.append({"turn_id": turn_id, "error": str(exc), "output": output})
-            terminal = "memory_failure"
+            session.mark_terminal("protocol_failure", str(exc))
+            break
+        except MemoryStateError as exc:
+            invalid_attempts.append({"turn_id": turn_id, "error": str(exc), "output": output})
             break
 
-        if action["type"] == "read" and observation["ok"]:
-            source_context = copy.deepcopy(read_context)
-        else:
-            latest_obs = copy.deepcopy(observation)
-            if action["type"] == "edit":
-                source_context = None
-        if changed or (action["type"] == "run" and observation["ok"]):
-            no_progress = 0
-        else:
-            no_progress += 1
-        if action["type"] == "report" and observation["ok"]:
-            terminal = "completed"
-            break
-        if no_progress >= 5:
-            terminal = "no_progress"
-            break
-
-    successful_runs = sum(
-        event["output"]["action"]["type"] == "run" and event["environment_result"]["ok"]
-        for event in events
-    )
-    trajectory = {
-        "trajectory_id": f"{task_id}_benchmark",
-        "task_id": task_id,
+    if session.state["terminal_status"] == "running":
+        session.mark_terminal("max_turns", "configured turn limit reached")
+    trajectory = session.trajectory(trajectory_id=f"{task_id}_benchmark")
+    trajectory.update({
         "difficulty": task_meta["difficulty"],
         "family": task_meta["family"],
-        "terminal_status": terminal,
-        "public_gate": {
-            "passed": terminal == "completed" and required_artifacts_exist(workspace, problem, include_report=True) and successful_runs >= 2,
-            "required_artifacts": required_artifacts_exist(workspace, problem, include_report=True),
-            "successful_runs": successful_runs,
-        },
-        "events": events,
+        "public_gate": trajectory["quality_gate"],
         "invalid_attempts": invalid_attempts,
-        "final_summary": summary,
         "elapsed_seconds": round(time.monotonic() - started, 3),
-        "workspace": str(workspace.relative_to(run_root)),
-    }
+        "workspace": str(session.workspace.relative_to(run_root)),
+    })
     write_json(task_run_root / "trajectory.json", trajectory)
     return trajectory
 
@@ -240,4 +188,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

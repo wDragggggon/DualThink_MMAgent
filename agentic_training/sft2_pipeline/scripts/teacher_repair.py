@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,24 +15,33 @@ from typing import Any, Dict
 
 from jsonschema import Draft202012Validator
 
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from agentic_training.harness import (  # noqa: E402
+    ACTION_SCHEMA,
+    AgentSession,
+    HarnessError,
+    MemoryStateError,
+    ProtocolError,
+    RuntimeConfig,
+    SandboxConfig,
+    required_artifacts_exist,
+    validate_action_output,
+)
+
 from common import (
     DATA_ROOT,
     PIPELINE_ROOT,
-    ACTION_SCHEMA,
     CodexClient,
     OpenAICompatibleClient,
-    execute_public_action,
     extract_json_object,
     load_config,
-    make_workspace,
-    model_input,
     read_json,
     task_dirs,
-    update_summary,
-    validate_action_output,
     write_json,
 )
-from rollout_student import report_preconditions, required_artifacts_exist
 from evaluate_workspace import evaluate as private_evaluate
 
 
@@ -109,98 +119,57 @@ def replay_outputs(
 ) -> Dict[str, Any]:
     problem = read_json(task_dir / "test/test.json")
     with tempfile.TemporaryDirectory(prefix=f"teacher_{problem['problem_id']}_") as temp:
-        workspace = make_workspace(task_dir, Path(temp))
-        summary = None
-        latest_obs = None
-        source_context = None
-        descriptions: Dict[str, str] = {}
-        events = []
-        terminal = "actions_exhausted"
-
+        session = AgentSession.create(
+            task_dir,
+            Path(temp),
+            config=RuntimeConfig(
+                max_turns=max(len(outputs), 1),
+                no_progress_limit=max(len(outputs) + 1, 5),
+                sandbox=SandboxConfig.from_env(timeout_sec=timeout),
+            ),
+            overwrite=True,
+        )
+        failure = None
         for turn_id, output in enumerate(outputs):
-            current_input = model_input(problem, summary, latest_obs, source_context)
-            action = output["action"]
-            protocol_error = None
-            if source_context is not None and action["type"] != "edit":
-                protocol_error = "source_context is present; next action must edit the read file"
-            elif action["type"] == "read" and (latest_obs is None or latest_obs.get("ok", True)):
-                protocol_error = "read requires failed latest_obs"
-            elif action["type"] == "edit" and action.get("path") not in {
-                item["path"] for item in (source_context or {}).get("files", [])
-            }:
-                protocol_error = "edit target is absent from source_context"
-            if protocol_error:
-                return {
-                    "terminal_status": "protocol_failure",
-                    "quality_gate": {"passed": False, "reason": protocol_error},
-                    "events": events,
-                    "failure": {"turn_id": turn_id, "reason": protocol_error, "output": output},
-                }
-
-            if action["type"] == "report":
-                allowed, reason = report_preconditions(events, workspace, problem, action)
-                if not allowed:
-                    observation = {"action": "report", "ok": False, "results": {"stderr": f"ReportPreconditionError: {reason}"}}
-                    changed, read_context = [], None
-                else:
-                    observation, changed, read_context = execute_public_action(workspace, action, timeout)
-            else:
-                observation, changed, read_context = execute_public_action(workspace, action, timeout)
-
-            for item in output["memory_update"].get("files", []):
-                descriptions[item["path"]] = item["description"]
-            event = {
-                "turn_id": turn_id,
-                "input": current_input,
-                "output": output,
-                "environment_result": observation,
-                "files_changed": changed,
-            }
-            events.append(event)
             try:
-                summary = update_summary(summary, output, observation, changed, descriptions, turn_id + 1)
-            except ValueError as exc:
-                return {
-                    "terminal_status": "memory_failure",
-                    "quality_gate": {"passed": False, "reason": str(exc)},
-                    "events": events,
-                    "failure": {"turn_id": turn_id, "reason": str(exc), "output": output},
-                }
-
-            if action["type"] == "read" and observation["ok"]:
-                source_context = copy.deepcopy(read_context)
-            else:
-                latest_obs = copy.deepcopy(observation)
-                if action["type"] == "edit":
-                    source_context = None
-            if action["type"] == "report" and observation["ok"]:
-                terminal = "completed"
+                session.step(output)
+            except ProtocolError as exc:
+                failure = {"turn_id": turn_id, "reason": str(exc), "output": output}
+                session.mark_terminal("protocol_failure", str(exc))
                 break
+            except MemoryStateError as exc:
+                failure = {"turn_id": turn_id, "reason": str(exc), "output": output}
+                break
+            if session.state["terminal_status"] != "running":
+                break
+        if session.state["terminal_status"] == "running":
+            session.mark_terminal("actions_exhausted", "corrected output sequence ended before report")
 
-        successful_runs = sum(event["output"]["action"]["type"] == "run" and event["environment_result"]["ok"] for event in events)
+        trajectory = session.trajectory(
+            trajectory_id=f"{problem['problem_id']}_teacher_corrected"
+        )
+        terminal = trajectory["terminal_status"]
+        events = trajectory["events"]
+        workspace = session.workspace
         artifacts = required_artifacts_exist(workspace, problem, include_report=True)
         private_evaluation = private_evaluate(task_dir, workspace) if terminal == "completed" and artifacts else {
             "passed": False,
             "errors": ["public_quality_gate_failed"],
             "metrics": {},
         }
-        public_pass = terminal == "completed" and artifacts and successful_runs >= 2
+        public_pass = trajectory["quality_gate"]["passed"]
         gate = {
             "passed": public_pass and private_evaluation["passed"],
             "public_passed": public_pass,
             "required_artifacts": artifacts,
-            "successful_runs": successful_runs,
+            "successful_runs": trajectory["quality_gate"]["successful_runs"],
             "private_evaluator_passed": private_evaluation["passed"],
         }
-        return {
-            "trajectory_id": f"{problem['problem_id']}_teacher_corrected",
-            "task_id": problem["problem_id"],
-            "terminal_status": terminal,
-            "quality_gate": gate,
-            "events": events,
-            "final_summary": summary,
-            "private_evaluation": private_evaluation,
-        }
+        trajectory["quality_gate"] = gate
+        trajectory["private_evaluation"] = private_evaluation
+        if failure is not None:
+            trajectory["failure"] = failure
+        return trajectory
 
 
 def structural_review(student: Dict[str, Any]) -> Dict[str, Any]:
@@ -331,7 +300,7 @@ def main() -> int:
                     continue
             try:
                 validate_review(review)
-            except ValueError as exc:
+            except (ValueError, HarnessError) as exc:
                 attempts.append({"revision": revision, "schema_error": str(exc), "review": review})
                 prior = attempts[-1]
                 continue

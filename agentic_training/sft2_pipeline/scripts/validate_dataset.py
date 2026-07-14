@@ -5,13 +5,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict
 
 from jsonschema import Draft202012Validator
 
-from common import ACTION_SCHEMA, DATA_ROOT, read_json, read_jsonl, write_json
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from agentic_training.harness import ACTION_SCHEMA  # noqa: E402
+from common import DATA_ROOT, read_json, read_jsonl, write_json  # noqa: E402
 
 
 def main() -> int:
