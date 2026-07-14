@@ -1,15 +1,19 @@
-# PRT Agentic Training
+# PGRT + ACD Agentic Training
 
-本目录用于训练一个能够在本地环境中分析问题、编写代码、执行程序、修复错误、验证约束并提交报告的 4B Coding Agent。当前训练主线统一命名为 **PRT（Probe-Replay Tuning，探针回放调优）**。
+完整实验时间线、数据版本、训练参数、失败记录和后续安排见 [`TRAINING_LOG.md`](TRAINING_LOG.md)。
 
-PRT 由两个阶段组成：
+本目录用于训练一个能够在本地环境中分析问题、编写代码、执行程序、修复错误、验证约束并提交报告的 4B Coding Agent。当前后训练路线由 **PGRT（Probe-Guided Replay Tuning，探针引导回放调优）** 和 **ACD（Adaptive Constraint Distillation，自适应约束蒸馏）** 组成。
+
+完整路线分为四个阶段：
 
 1. **Protocol Warm-up**：只执行一次的协议预热 SFT，使基础模型进入可运行的 Agent 状态空间。
-2. **Probe-Replay Tuning**：用低成本能力探针诊断薄弱点，少量运行完整轨迹，从真实失败中抽取关键状态，并通过有界重采样继续调优。
+2. **PGRT**：用低成本能力探针诊断薄弱点，少量运行完整轨迹，从真实失败中抽取关键状态，并通过有界重采样继续调优。
+3. **ACD**：只在高价值且无法由程序直接判定的状态上，用经过因果验证的教师约束生成纠正样本，再把辅助策略蒸馏为裸提示能力。
+4. **Reasoning RL / Agentic RL**：在稳定协议、修复和约束能力之上学习更长程的策略与任务奖励。
 
-这个设计取代不断扩张的 `SFT-1 / SFT-2 / SFT-3 / ...` 目录和全量 turn 级数据循环。阶段编号只描述历史实验，不再作为未来方法的组织方式。
+这个设计取代不断扩张的 `SFT-1 / SFT-2 / SFT-3 / ...` 目录和全量 turn 级数据循环。阶段编号只描述历史实验，不再作为未来方法的组织方式。仓库早期文档将 PGRT 简写为 `PRT`；为避免与已有 Portable Reward Tuning 缩写冲突，当前文档统一使用 `PGRT`，现有脚本名称暂不做无意义迁移。
 
-## 1. 为什么采用 PRT
+## 1. 为什么采用 PGRT 与 ACD
 
 ### 1.1 一次静态冷启动的数据比例无法预先确定
 
@@ -35,7 +39,11 @@ Agent 能力存在门控关系：
 
 每轮对数百道任务运行长轨迹、调用教师逐 turn 审校、重放验证、重新构建全量数据集并启动下一轮训练，会把主要工程成本放在维护数据生产 Agent，而不是改进学生模型。
 
-PRT 不取消真实 rollout，而是把它变成稀疏外层检查：大部分能力通过单步或双步 Probe 评估，只有少量任务运行完整轨迹；一条失败轨迹通常只提取一个最早关键失败状态。
+PGRT 不取消真实 rollout，而是把它变成稀疏外层检查：大部分能力通过单步或双步 Probe 评估，只有少量任务运行完整轨迹；一条失败轨迹通常只提取一个最早关键失败状态。
+
+### 1.4 固定 Prompt 规则也会产生新的依赖
+
+把每次失败总结成越来越长的 Prompt，短期内可能提高辅助运行分数，但会增加上下文成本，并让模型依赖外部提示。ACD 因此不把规则永久写进 System Prompt，而是先在相同状态上做裸运行与辅助运行的 A/B 对照，只保留确实能改善恢复且不引入协议、安全或泄漏问题的短约束，再用裸输入与教师纠正输出进行蒸馏。最终能力必须在不显示规则的裸运行上验证。
 
 ## 2. 方法定义
 
@@ -109,7 +117,7 @@ Turn 5  max_turns
 
 ### 2.4 Replay 数据混合
 
-PRT 不在每轮重建全部训练数据，而是维护三个来源：
+PGRT 不在每轮重建全部训练数据，而是维护三个来源：
 
 | 来源 | 默认比例 | 作用 |
 |---|---:|---|
@@ -130,6 +138,32 @@ priority_i = gap_i * blocking_i * severity_i * confidence_i * novelty_i
 - `novelty`：与 replay buffer 中已有样本的差异。
 
 每个能力桶的采样比例应限制在初始权重的 `0.5x` 至 `2.0x`，单桶不超过 35%。有界调整可以避免短期错误统计把训练分布推向单一模式。
+
+相邻训练块中，任一能力桶的权重变化不超过 10 个百分点。若核心能力回退超过 2 个百分点，应停止当前配比而不是继续加码。
+
+### 2.5 三类 Probe 的边界
+
+PGRT 将探针拆为三套互不混用的集合：
+
+| Probe 集 | 用途 | 是否进入训练 |
+|---|---|---:|
+| Diagnostic Probe | 定位当前能力缺口、触发稀疏回放 | 可以 |
+| Held-out Probe | 调权、选 checkpoint、早停 | 不可以 |
+| Regression Probe | 检查已学能力是否退化 | 只使用历史稳定样本 |
+
+最终 Benchmark 永远不参与训练控制。完整 rollout 每 1 至 2 个训练块进行一次，只抽取最早关键失败状态，避免把同一根因产生的后续错误重复计权。
+
+### 2.6 ACD：把临时约束蒸馏为裸提示能力
+
+ACD 不是新的 Action Schema，也不恢复旧版 `<THINK>`、`<CODE>` 等 XML 标签。模型的 JSON Action/Observation 契约保持不变；临时约束只存在于教师辅助 rollout 或离线审校上下文中，不能成为模型输出字段。
+
+第一版采用 **ACI-FT / ACD-SFT**：教师给出文本纠正，本地 Harness 重放验证后，用“裸状态输入 + 已验证纠正输出”训练学生。只有教师能提供与学生 tokenizer 对齐、并基于学生前缀计算的 logits 时，才进入 ACD-OPD；基于 verifier 奖励的 ACD-RL 放在更后阶段。
+
+ACD 只处理需要模型判断的策略，例如算法选择、错误根因、最小修改方向、修改后复跑纪律、运行成功与任务完成的区别、报告证据是否充分。JSON Schema、工具白名单、权限、资源限制、私有数据隔离和可计算硬约束仍由 Harness 决定。
+
+候选约束采用严格预算：每个最早关键错误最多产生一条候选；单个状态最多展示两条、总计不超过 64 个中文字符；一个周期最多激活 4 条，总活跃规则不超过 24 条。候选必须在至少 3 个独立失败状态上做同 checkpoint、同状态、同种子的裸运行/辅助运行对照，其中至少 2 个状态改善且不能新增协议、安全或泄漏错误。
+
+训练时优先做字段级 Loss Mask：Schema 错误监督完整输出；动作错误监督 `think.plan + action`；算法或代码方向错误监督 `think.plan + think.config + action`；记忆漂移只监督 `memory_update`。建议初始权重为 `action=1.0`、`think=0.5`、`memory_update=0.2`，并保留约 15% 完整输出 Schema 回放。输入、环境观测、工具结果、教师诊断和临时规则全部不计算 Loss。
 
 ## 3. 模型、Harness 与教师的职责
 
@@ -187,7 +221,7 @@ Harness 不应替模型选择算法，也不应把私有答案或 verifier 结�
 
 ## 4. 训练控制循环
 
-PRT 采用低频外部控制器，不在一个 Swift Trainer 内热修改 Dataloader。
+PGRT 采用低频外部控制器，不在一个 Swift Trainer 内热修改 Dataloader。
 
 ```text
 Protocol Warm-up SFT（一次）
@@ -212,7 +246,7 @@ Protocol Warm-up SFT（一次）
 训练块 k+1
 ```
 
-推荐默认最多 3 至 4 个训练块。满足任一条件即停止：
+推荐默认最多 3 至 4 个训练块。每个训练块保存 `mixed_train.jsonl`、`mixture.json`、`probe_result.json`、`sparse_rollout_manifest.json`、`replay_additions.jsonl` 和 `checkpoint_ref.json`，使数据选择和 checkpoint 能完整追溯。满足任一条件即停止：
 
 - 固定 held-out 综合分数连续两次提升不足 1 个百分点。
 - 训练 Probe 提升但 held-out 不提升。
@@ -220,7 +254,9 @@ Protocol Warm-up SFT（一次）
 - 新错误中低频长尾占比超过 70%。
 - 达到预先设定的协议、修复、约束和任务完成率门槛。
 
-停止 PRT 后进入 Online TCD 或 Agentic RL，让长程策略通过更贴近部署的在线交互继续学习。SFT 不承担全部长程优化责任。
+PGRT 首先回答“当前缺什么、下一批监督 Token 投在哪里”。对仍然高频、阻塞且依赖语义判断的失败，再启动 ACD：裸运行定位关键错误，教师生成一条候选约束，辅助运行验证约束有效性，本地重放教师纠正，随后用裸输入做字段级蒸馏。ACD 的停止依据不是模型能否复述规则，而是裸运行分数提高、辅助与裸运行差距缩小。
+
+PGRT 与 ACD 收敛后再进入 Reasoning RL 或 Agentic RL，让长程策略通过更贴近部署的在线交互继续学习。SFT 不承担全部长程优化责任。
 
 ## 5. Swift 4.3.1 落地方式
 
@@ -230,34 +266,39 @@ Protocol Warm-up SFT（一次）
 - `transformers 5.12.1`
 - `torch 2.11.0+cu129`
 
-Swift 继续负责 LoRA、双卡 DDP、输出 Loss mask、Checkpoint、SwanLab 和固定数据混合。PRT 只新增一层轻量控制器：
+Swift 继续负责 LoRA、双卡 DDP、输出 Loss mask、Checkpoint、SwanLab 和固定数据混合。PGRT 只新增一层轻量控制器：
 
 1. `run_probes.py`：调用当前 LoRA 模型完成短 Probe。
 2. `score_probes.py`：计算各能力桶通过率和置信度。
-3. `build_mixture.py`：根据有界权重生成下一训练块 JSONL。
-4. `run_prt.py`：串联训练、Probe、稀疏 rollout、早停和状态恢复。
+3. `run_sparse_rollout.py`：低频运行完整任务。
+4. `extract_critical_states.py`：提取最早关键失败状态。
+5. `build_mixture.py`：根据有界权重生成下一训练块 JSONL。
+6. `run_pgrt.py`：串联训练、Probe、稀疏 rollout、早停和状态恢复。
 
 第一版建议每个训练块从上一轮 LoRA Adapter 继续，重置优化器并使用 `5e-6` 至 `1e-5` 的较低学习率。这样比在 DDP 训练过程中热更新 Sampler 更容易复现和恢复。若后续实验证明优化器重置明显影响效果，再实现自定义 Swift Trainer 以保留优化器状态。
 
-Swift 支持多个数据文件和静态 `--interleave_prob`，但为了审计和复现，PRT 默认把每轮实际抽中的样本物化为 `mixed_train.jsonl`，并保存对应的 `mixture.json`、随机种子和来源索引。
+Swift 支持多个数据文件和静态 `--interleave_prob`，但为了审计和复现，PGRT 默认把每轮实际抽中的样本物化为 `mixed_train.jsonl`，并保存对应的 `mixture.json`、随机种子和来源索引。
+
+ACD-SFT 第一版可通过 Swift 自定义 `LossScale` 实现字段级 Token 权重：先解析 Assistant JSON 的字符区间，再映射到 tokenizer span。严格 ACD-OPD 只有在具备兼容教师 logits 时才使用 Swift GKD；只有教师文本时不能把普通蒸馏误称为在线策略蒸馏。
 
 ## 6. 数据与评估隔离
 
 数据必须按基础任务或算法族划分，不能按单条 turn 随机划分。同一问题的所有状态、修复和增广只能出现在一个 split 中。
 
-使用三套相互隔离的数据：
+使用四套相互隔离的数据：
 
 | 数据集 | 用途 | 是否产生训练数据 |
 |---|---|---:|
 | Diagnostic/Probe Pool | 诊断能力缺口和提取关键失败 | 是 |
 | Held-out Validation | 调权、选 checkpoint 和早停 | 否 |
+| Regression Probe | 防止已掌握能力回退 | 仅历史稳定样本 |
 | Final Benchmark | 最终能力报告 | 否，永久隔离 |
 
 最终 Benchmark 不参与教师审校、训练比例调整、Prompt 修改或 replay 构建。只能把 Benchmark 暴露出的抽象失败类型迁移到全新题目，不能把原题、答案、代码或 verifier 变成训练数据。
 
 ## 7. 评估指标
 
-PRT 不使用单一 Loss 或逐 Token Accuracy 判断 Agent 能力。最小指标集包括：
+PGRT 与 ACD 不使用单一 Loss 或逐 Token Accuracy 判断 Agent 能力。最小指标集包括：
 
 | 层级 | 指标 |
 |---|---|
@@ -267,6 +308,7 @@ PRT 不使用单一 Loss 或逐 Token Accuracy 判断 Agent 能力。最小指�
 | 结果 | 必需产物完整率、任务 verifier 通过率 |
 | 约束 | 硬约束通过率、可行但低质量结果比例 |
 | 证据 | 报告与 stdout/stderr、文件和验证记录的一致率 |
+| 蒸馏 | 裸运行分数、辅助运行分数、依赖差 `assisted - bare`、规则退役率 |
 
 建议将协议指标设置为门槛，而不是与任务得分简单平均。例如 JSON 不合法的轨迹直接记录为协议失败；任务结果得分仍单独报告，避免 Harness 问题被误认为算法问题。
 
@@ -305,7 +347,7 @@ PRT 不使用单一 Loss 或逐 Token Accuracy 判断 Agent 能力。最小指�
 4. 报告声称的结论与真实执行证据不一致。
 5. Harness 的终态协议与任务实质完成存在少量错位，需要把协议失败与结果失败分开统计。
 
-这些结果直接推动了 PRT：不再用一轮全量 SFT 试图同时修复所有问题，而是用短 Probe 量化能力缺口，用少量真实 rollout 检查多步累积，只训练当前最有价值的关键状态。
+这些结果直接推动了 PGRT：不再用一轮全量 SFT 试图同时修复所有问题，而是用短 Probe 量化能力缺口，用少量真实 rollout 检查多步累积，只训练当前最有价值的关键状态。
 
 原始客观报告和最终综合报告分别保存在 `history/benchmark/objective_evaluation_report.md` 与 `history/benchmark/final_evaluation_report.md`，完整任务轨迹和评分记录仍保存在 `benchmark_v1/runs/`。
 
@@ -314,7 +356,7 @@ PRT 不使用单一 Loss 或逐 Token Accuracy 判断 Agent 能力。最小指�
 - SFT3 使用 `checkpoint-468` 对 600 道全新任务执行真实 rollout，每题保留最长且最有训练价值的轨迹。
 - 学生终态分布为：Schema 失败 255、协议失败 207、完成 84、无进展 50、记忆失败 1、达到最大轮数 3。
 - GPT-5.6 Luna 只接收公开题面、学生动作和真实 stdout/stderr；修正版必须通过本地重放才能保留。
-- 该流水线在目录整理时仍在运行，因此 `sft3_targeted/` 暂时保持原路径。完成后只保留任务数据、学生真实轨迹、教师审校、通过的修正轨迹和最终数据集，并归入 PRT replay 历史。
+- 该流水线在目录整理时仍在运行，因此 `sft3_targeted/` 暂时保持原路径。完成后只保留任务数据、学生真实轨迹、教师审校、通过的修正轨迹和最终数据集，并归入 PGRT replay 历史。
 
 SFT1/SFT2 的训练参数、压缩日志、SwanLab/TensorBoard 本地记录和原始报告统一保存在 `history/`。旧 checkpoint 已删除，只保留 `checkpoints/current/`。
 
@@ -337,14 +379,15 @@ SFT1/SFT2 的训练参数、压缩日志、SwanLab/TensorBoard 本地记录和�
 ```text
 agentic_training/
 ├── README.md                 # 唯一总览与技术文档
-├── configs/                  # 训练与 PRT 控制参数
+├── configs/                  # 训练、PGRT 与 ACD 控制参数
 ├── data/
 │   ├── warmup/               # 一次协议预热的最终 train/valid/test
 │   └── replay/               # 去重后的稳定回放池
 ├── history/                  # 压缩训练日志、轨迹、报告和历史结论
+├── harness/                  # 唯一 Agent Runtime、命令沙箱、状态存储与 CLI
 ├── prompts/                  # 模型协议和教师提示，不作为说明文档
 ├── schemas/                  # Action、Observation、Summary 等机器契约
-├── scripts/                  # 数据校验、Swift 训练和后续 PRT 控制器
+├── scripts/                  # 数据校验、Swift 训练和后续 PGRT/ACD 控制器
 ├── benchmark_v1/             # 隔离评估数据与执行器
 ├── checkpoints/current/      # 当前有效 checkpoint，Git 忽略
 ├── sft2_pipeline/            # SFT3 暂时依赖的兼容脚本，历史数据已归档
@@ -354,17 +397,25 @@ agentic_training/
 
 主目录只保留最终训练输入、机器契约、可复现脚本、独立 Benchmark 和当前有效 checkpoint。具有研究与审计价值的历史训练日志、真实 rollout、教师回复和评估报告进入 `history/`；缓存、重复导出、失效 checkpoint、`__pycache__` 和重复 Markdown 删除。
 
+所有在线执行统一经过 [`harness/`](harness/README.md) 的 `AgentSession`。学生 rollout、教师修正版重放和 Benchmark 不再分别实现 Action 执行、Summary 更新或报告门禁。Runtime 默认使用 bubblewrap 禁网沙箱，统一校验 Action、Observation、Summary，使用原子状态、追加式 journal 和动作前工作区快照支持异常恢复。旧的 `sft2_pipeline/scripts/sft_runtime.py` 已删除；`sft2_pipeline/` 只保留数据生产兼容入口。
+
 `sft2_pipeline/` 当前仅作为活动中 SFT3 的代码兼容层保留，体积约 240 KB；其 190 MB 历史数据已经移入 `history/sft2/data/`。SFT3 完成后可将这层兼容代码一并归档，再把通过审计的 SFT3 样本并入 `data/replay/`。
 
-## 10. 下一步实现顺序
+## 10. 实现状态与下一步顺序
 
-1. 固化 Protocol Warm-up 数据和一次性训练命令。
-2. 建立六个能力桶及每桶 20 至 50 个 Probe。
-3. 实现客观 Probe 评分，不接入教师模型。
-4. 实现有界采样权重和 `mixed_train.jsonl` 构造。
-5. 每两个 Probe 训练块运行一次 20 至 30 题完整 rollout。
-6. 只把最早关键失败交给教师纠正并本地重放。
-7. 在 held-out 上验证 PRT 是否优于固定混合 SFT。
-8. PRT 收敛后进入 Online TCD 和 Agentic RL。
+当前已经具备统一 Agent Runtime、JSON Schema、Protocol Warm-up、SFT3 回放种子、真实 rollout、教师纠正、本地重放 verifier、独立 Benchmark 和 Swift LoRA 训练能力。当前 SFT3 是固定配比的定向 SFT 基线，可以视为 PGRT 的前置原型，但还不是完整 PGRT；正式 Probe 池、权重更新器、混合数据物化器、训练块控制器和 ACD 因果门控均尚未实现。
 
-PRT 的核心不是“多训练几轮”，而是用最小诊断成本回答两个问题：当前模型真正缺什么，以及下一批监督 Token 投到哪里最有价值。
+下一步按以下顺序推进：
+
+1. 完成 SFT3 并在固定 Benchmark 上形成固定混合 SFT 基线。
+2. 建立六个能力桶及每桶 20 至 50 个 Diagnostic、Held-out 和 Regression Probe。
+3. 实现客观 Probe 评分、有界采样权重和 `mixed_train.jsonl` 构造。
+4. 每 1 至 2 个训练块运行 20 至 30 题完整 rollout，只抽取最早关键失败状态。
+5. 在 held-out 上做固定混合 SFT、仅探针调权、仅失败回放、无稳定回放、无权重边界和完整 PGRT 的消融。
+6. PGRT 稳定后实现 ACD-SFT：候选约束生成、同状态 A/B 验证、教师修正重放和字段级 Loss Mask。
+7. 比较“仅 PGRT”与“PGRT + ACD”的裸运行能力、依赖差和长程任务完成率。
+8. 最后进入 Reasoning RL 与 Agentic RL；只有满足教师 logits 条件时才研究 ACD-OPD。
+
+PGRT 的核心是用最小诊断成本回答“当前模型真正缺什么，以及下一批监督 Token 投到哪里最有价值”。ACD 的核心是回答“哪条教师约束确实能改变策略，以及如何在不保留外部提示依赖的情况下把它内化”。
+
+两份完整设计报告位于 [`../docs/probe_guided_replay_tuning.md`](../docs/probe_guided_replay_tuning.md) 和 [`../docs/adaptive_constraint_distillation.md`](../docs/adaptive_constraint_distillation.md)。
