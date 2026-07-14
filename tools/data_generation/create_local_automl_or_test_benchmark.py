@@ -14,6 +14,16 @@ from typing import Dict, Iterable, List, Sequence
 
 
 ROOT = Path("data/local_automl_or_tasks")
+CLASSIFICATION_TARGETS = {
+    "churn",
+    "default",
+    "failure",
+    "fraud",
+    "conversion",
+    "readmission",
+    "cancellation",
+    "defect",
+}
 
 
 def read_json(path: Path) -> Dict[str, object]:
@@ -221,7 +231,7 @@ def build_tabular_ml(problem: Dict[str, object], problem_dir: Path) -> Dict[str,
         public_input(train_dst, problem_dir, f"训练数据，包含目标字段 {target}。"),
         public_input(features_dst, problem_dir, "待预测样本特征，不包含目标字段。"),
     ]
-    prediction_field = "prediction_score" if target in {"churn", "default", "failure"} else "prediction"
+    prediction_field = "prediction_score" if target in CLASSIFICATION_TARGETS else "prediction"
     required_outputs = [
         {
             "path": "submission/predictions.csv",
@@ -237,7 +247,7 @@ def build_tabular_ml(problem: Dict[str, object], problem_dir: Path) -> Dict[str,
     test["task"] = f"根据训练数据学习 `{target}` 的预测规律，并对 test_features.csv 中的样本输出预测结果。"
     write_json(test_dir / "test.json", test)
 
-    is_classification = target in {"churn", "default", "failure"}
+    is_classification = target in CLASSIFICATION_TARGETS
     benchmark = benchmark_common(problem)
     benchmark.update({
         "target_column": target,
