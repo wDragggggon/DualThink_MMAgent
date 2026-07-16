@@ -1,30 +1,30 @@
 # DualThink MMAgent
 
-本项目用于训练一个面向中文数学建模、机器学习和可量化代码任务的 4B Coding Agent。当前训练方法由 **PGRT（Probe-Guided Replay Tuning）** 与 **ACD（Adaptive Constraint Distillation）** 组成：先进行一次协议预热，再用短能力探针、稀疏真实回放、有界重采样和经过验证的教师约束进行低成本能力修正。
+本项目用于训练一个面向中文数学建模、机器学习和可量化 Python 任务的 4B Coding Agent。2026-07-15 起训练路线从 Base 模型重新开始：先完成一次自然语言 Agent 协议预热，再使用 **PGRT（Probe-Guided Replay Tuning）** 根据真实能力缺口分配后续训练数据。
 
 ## 当前结构
 
 ```text
 DualThink_MMAgent/
-  agentic_training/          PGRT / ACD / Agentic RL 主线
-  data/local_automl_or_tasks 60 道公开测试 + 私有 benchmark 基础任务
-  tools/data_generation/     基础任务重建工具
+  agentic_training/          600 题公开题库、协议、Harness 与训练记录
+  data/local_automl_or_tasks 早期 60 道种子任务来源
+  tools/problem_expansion/   组合式题库生成、扩展和审计工具
+  tools/data_generation/     早期基础任务重建工具
   tools/jsonl_viewer/         离线 JSONL 嵌套可视化工具
   docs/reference/            早期研究草稿，仅作参考
 ```
 
-Agent 每轮接收稳定任务前缀、压缩工作记忆和最新环境观测，并从五个动作中选择一个：
+Agent 每轮接收自然语言任务、Harness 维护的压缩进度和最新环境反馈，并从四个动作中选择一个：
 
 ```text
-code / read / edit / run / report
+write / read / run / finish
 ```
 
-- `code`：创建不存在的新文件。
-- `read`：按需读取与当前错误或决策直接相关的文本文件。
-- `edit`：负责已有代码的所有修改，包括完整重写和局部替换。
+- `write`：创建或完整覆盖一个工作文件。
+- `read`：按需读取与当前决策直接相关的文本文件。
 - `run`：执行数据分析、训练、优化、诊断或自验证代码。
-- `report`：在证据充分后生成最终报告并结束轨迹。
+- `finish`：在公开产物检查通过后生成最终报告并结束轨迹。
 
 完整方法、实现思考、历史实验结论和目录说明见 [agentic_training/README.md](agentic_training/README.md)。
 
-学生 rollout、教师修正版重放和 Benchmark 统一使用 [agentic_training/harness/](agentic_training/harness/README.md) 的 Agent Runtime；旧流水线不再各自实现命令执行、Schema 校验、Memory 或状态机。
+所有 rollout 和后续评估统一使用 [agentic_training/harness/](agentic_training/harness/README.md) 的 Agent Runtime；旧训练数据、checkpoint 和分散执行器已退出当前路线。
