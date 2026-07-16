@@ -1,4 +1,4 @@
-"""Persistent state machine for one Agent task."""
+"""Persistent state machine for one natural-language Agent task."""
 
 from __future__ import annotations
 
@@ -9,16 +9,21 @@ from pathlib import Path
 from typing import Any
 
 from .config import RuntimeConfig
-from .errors import MemoryStateError, ProtocolError, RecoveryError, SchemaValidationError
+from .errors import ProtocolError, RecoveryError, SchemaValidationError
 from .executor import ActionExecutor, _observation
-from .gates import report_preconditions, required_artifacts_exist
-from .memory import model_input, update_summary
+from .gates import (
+    finish_preconditions,
+    public_validation_text,
+    required_artifacts_exist,
+    validate_public_artifacts,
+)
+from .memory import initial_summary, model_input, update_summary
 from .schemas import REGISTRY
 from .state import SessionStore
 from .workspace import make_workspace
 
 
-STATE_VERSION = 1
+STATE_VERSION = 2
 
 
 class AgentSession:
@@ -61,10 +66,9 @@ class AgentSession:
             "problem": problem,
             "config": runtime_config.to_dict(),
             "turn_id": 0,
-            "summary": None,
+            "summary": initial_summary(),
             "latest_obs": None,
             "source_context": None,
-            "descriptions": {},
             "no_progress": 0,
             "terminal_status": "running",
             "terminal_detail": "",
@@ -84,20 +88,20 @@ class AgentSession:
                 "inspect the workspace before using the CLI recovery command"
             )
         state = store.load()
+        if state.get("version") != STATE_VERSION:
+            raise RecoveryError("session uses an obsolete runtime state version; create a new session")
         events = store.committed_events()
         if int(state.get("events_count", -1)) != len(events):
             state = cls._rebuild_state(state, events)
             store.save(state)
         if state.get("latest_obs") is not None:
             REGISTRY.validate_observation(state["latest_obs"])
-        if state.get("summary") is not None:
-            REGISTRY.validate_summary(state["summary"])
+        REGISTRY.validate_summary(state["summary"])
         store.clear_workspace_backup()
         return cls(session_dir, state)
 
     @classmethod
     def recover(cls, session_dir: Path, *, discard_pending: bool = False) -> "AgentSession":
-        """Rollback an interrupted action and rebuild state from committed events."""
         store = SessionStore(session_dir)
         with store.lock():
             pending = store.pending_intents()
@@ -107,6 +111,8 @@ class AgentSession:
                     "accepting rollback of its uncommitted workspace changes"
                 )
             state = store.load()
+            if state.get("version") != STATE_VERSION:
+                raise RecoveryError("cannot recover an obsolete runtime state version")
             if pending:
                 workspace = Path(state["workspace"])
                 store.restore_workspace(workspace)
@@ -126,10 +132,9 @@ class AgentSession:
         state = copy.deepcopy(base)
         state.update({
             "turn_id": 0,
-            "summary": None,
+            "summary": initial_summary(),
             "latest_obs": None,
             "source_context": None,
-            "descriptions": {},
             "no_progress": 0,
             "terminal_status": "running",
             "terminal_detail": "",
@@ -138,27 +143,20 @@ class AgentSession:
         for event in events:
             output = event["output"]
             observation = event["environment_result"]
-            for item in output["memory_update"].get("files", []):
-                state["descriptions"][item["path"]] = item["description"]
-            try:
-                state["summary"] = update_summary(
-                    state["summary"], output, observation, event.get("files_changed", []),
-                    state["descriptions"], event["turn_id"] + 1, Path(state["workspace"]),
-                )
-            except (MemoryStateError, SchemaValidationError):
-                state["terminal_status"] = "memory_failure"
-                break
+            state["summary"] = update_summary(
+                state["summary"], output, observation, event.get("files_changed", []),
+                event["turn_id"] + 1, state["problem"], Path(state["workspace"]),
+            )
             if output["action"]["type"] == "read" and observation["ok"]:
                 state["source_context"] = event.get("read_context")
             else:
                 state["latest_obs"] = copy.deepcopy(observation)
-                if output["action"]["type"] == "edit":
-                    state["source_context"] = None
-            if event.get("files_changed") or (output["action"]["type"] == "run" and observation["ok"]):
+                state["source_context"] = None
+            if event.get("files_changed") or observation["ok"]:
                 state["no_progress"] = 0
             else:
                 state["no_progress"] += 1
-            if output["action"]["type"] == "report" and observation["ok"]:
+            if output["action"]["type"] == "finish" and observation["ok"]:
                 state["terminal_status"] = "completed"
             elif state["no_progress"] >= RuntimeConfig.from_dict(state["config"]).no_progress_limit:
                 state["terminal_status"] = "no_progress"
@@ -166,7 +164,7 @@ class AgentSession:
             state["events_count"] += 1
         return state
 
-    def current_input(self) -> dict[str, Any]:
+    def current_input(self) -> str:
         return model_input(
             self.problem,
             self.state["summary"],
@@ -176,17 +174,6 @@ class AgentSession:
 
     def _check_protocol(self, output: dict[str, Any]) -> None:
         REGISTRY.validate_action(output)
-        action = output["action"]
-        source_context = self.state["source_context"]
-        latest_obs = self.state["latest_obs"]
-        if source_context is not None and action["type"] != "edit":
-            raise ProtocolError("source_context is present; edit is required")
-        if action["type"] == "read" and (latest_obs is None or latest_obs.get("ok", True)):
-            raise ProtocolError("read requires a failed latest_obs")
-        if action["type"] == "edit" and action.get("path") not in {
-            item["path"] for item in (source_context or {}).get("files", [])
-        }:
-            raise ProtocolError("edit target is absent from source_context")
 
     def step(self, output: dict[str, Any]) -> dict[str, Any]:
         expected_turn = self.state["turn_id"]
@@ -217,22 +204,25 @@ class AgentSession:
         self.store.prepare_workspace(self.workspace)
         self.store.append({"kind": "intent", "turn_id": turn_id, "output": output})
         action = output["action"]
-        if action["type"] == "report":
-            allowed, reason = report_preconditions(self.events, self.workspace, self.problem, action)
+        if action["type"] == "finish":
+            allowed, reason = finish_preconditions(self.events, self.workspace, self.problem, action)
             if not allowed:
-                observation = _observation("report", False, stderr=f"ReportPreconditionError: {reason}")
+                observation = _observation("finish", False, stderr=f"FinishPreconditionError: {reason}")
                 changed, read_context = [], None
             else:
                 observation, changed, read_context = ActionExecutor(self.workspace, self.config.sandbox).execute(action)
         else:
             observation, changed, read_context = ActionExecutor(self.workspace, self.config.sandbox).execute(action)
+        if action["type"] == "run" and observation["ok"]:
+            validation = validate_public_artifacts(self.workspace, self.problem)
+            prior = observation["results"].get("stdout", "").rstrip()
+            message = public_validation_text(validation)
+            observation["results"]["stdout"] = f"{prior}\n{message}".strip()
         REGISTRY.validate_observation(observation)
         stderr = observation.get("results", {}).get("stderr", "")
         if not observation["ok"] and "SandboxViolationError:" in stderr:
             self.store.restore_workspace(self.workspace)
             changed, read_context = [], None
-        for item in output["memory_update"].get("files", []):
-            self.state["descriptions"][item["path"]] = item["description"]
         event = {
             "turn_id": turn_id,
             "input": current_input,
@@ -244,33 +234,31 @@ class AgentSession:
         try:
             summary = update_summary(
                 self.state["summary"], output, observation, changed,
-                self.state["descriptions"], turn_id + 1, self.workspace,
+                turn_id + 1, self.problem, self.workspace,
             )
-        except (MemoryStateError, SchemaValidationError) as exc:
-            memory_error = exc if isinstance(exc, MemoryStateError) else MemoryStateError(str(exc))
+        except SchemaValidationError as exc:
             self.store.append({"kind": "result", "turn_id": turn_id, "event": event})
             self.events.append(event)
             self.state.update({
                 "turn_id": turn_id + 1,
                 "events_count": len(self.events),
-                "terminal_status": "memory_failure",
-                "terminal_detail": str(memory_error),
+                "terminal_status": "state_failure",
+                "terminal_detail": str(exc),
             })
             self.store.save(self.state)
             self.store.clear_workspace_backup()
-            raise memory_error from exc
+            raise
         self.state["summary"] = summary
         if action["type"] == "read" and observation["ok"]:
             self.state["source_context"] = copy.deepcopy(read_context)
         else:
             self.state["latest_obs"] = copy.deepcopy(observation)
-            if action["type"] == "edit":
-                self.state["source_context"] = None
-        if changed or (action["type"] == "run" and observation["ok"]):
+            self.state["source_context"] = None
+        if changed or observation["ok"]:
             self.state["no_progress"] = 0
         else:
             self.state["no_progress"] += 1
-        if action["type"] == "report" and observation["ok"]:
+        if action["type"] == "finish" and observation["ok"]:
             self.state["terminal_status"] = "completed"
         elif self.state["no_progress"] >= self.config.no_progress_limit:
             self.state["terminal_status"] = "no_progress"
@@ -296,6 +284,7 @@ class AgentSession:
             self.store.save(self.state)
 
     def trajectory(self, *, trajectory_id: str | None = None) -> dict[str, Any]:
+        validation = validate_public_artifacts(self.workspace, self.problem)
         successful_runs = sum(
             event["output"]["action"]["type"] == "run" and event["environment_result"]["ok"]
             for event in self.events
@@ -303,7 +292,8 @@ class AgentSession:
         public_pass = (
             self.state["terminal_status"] == "completed"
             and required_artifacts_exist(self.workspace, self.problem, include_report=True)
-            and successful_runs >= 2
+            and validation["passed"]
+            and successful_runs >= 1
         )
         public_events = [
             {key: value for key, value in event.items() if key != "read_context"}
@@ -316,8 +306,9 @@ class AgentSession:
             "quality_gate": {
                 "passed": public_pass,
                 "required_artifacts": required_artifacts_exist(self.workspace, self.problem, include_report=True),
+                "public_validation": validation,
                 "successful_runs": successful_runs,
             },
             "events": public_events,
-            "final_summary": copy.deepcopy(self.state["summary"]),
+            "final_state": copy.deepcopy(self.state["summary"]),
         }

@@ -31,7 +31,7 @@ def safe_path(workspace: Path, relative: str, *, write: bool = False) -> Path:
     relative_path = Path(relative)
     if ".." in relative_path.parts:
         raise ValueError("path traversal is forbidden")
-    if any(part in {"benchmark", ".git", ".harness"} for part in relative_path.parts):
+    if any(part in {".git", ".harness"} for part in relative_path.parts):
         raise ValueError("path is outside the model-visible workspace")
     if write and relative_path.parts and relative_path.parts[0] == "test":
         raise ValueError("public test inputs are read-only")

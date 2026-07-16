@@ -19,7 +19,3 @@ class SandboxUnavailableError(HarnessError):
 
 class RecoveryError(HarnessError):
     """A persisted session cannot be resumed without intervention."""
-
-
-class MemoryStateError(HarnessError):
-    """The model supplied an invalid memory update."""

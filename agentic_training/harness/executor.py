@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import SandboxConfig
-from .sandbox import CommandSandbox
+from .sandbox import ExecutionBackend, create_execution_backend
 from .schemas import REGISTRY
 from .workspace import changed_files, escaping_symlinks, safe_path, snapshot, workspace_size
 
@@ -35,9 +35,16 @@ def _observation(
 
 
 class ActionExecutor:
-    def __init__(self, workspace: Path, sandbox: SandboxConfig | None = None) -> None:
+    def __init__(
+        self,
+        workspace: Path,
+        sandbox: SandboxConfig | None = None,
+        *,
+        backend: ExecutionBackend | None = None,
+    ) -> None:
         self.workspace = workspace.resolve()
         self.sandbox_config = sandbox or SandboxConfig.from_env()
+        self.backend = backend
 
     def execute(
         self,
@@ -48,21 +55,13 @@ class ActionExecutor:
         before = snapshot(self.workspace)
         source_context = None
         try:
-            if action_type == "code":
+            if action_type == "write":
                 target = safe_path(self.workspace, action["path"], write=True)
-                if target.exists():
-                    observation = _observation("code", False, stderr=f"FileExistsError: {action['path']} already exists; use edit instead.")
-                else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(action["content"], encoding="utf-8")
-                    observation = _observation("code", True, stdout=f"created file: {action['path']}")
-            elif action_type == "edit":
-                target = safe_path(self.workspace, action["path"], write=True)
-                if not target.is_file():
-                    observation = _observation("edit", False, stderr=f"FileNotFoundError: {action['path']} does not exist; use code instead.")
-                else:
-                    target.write_text(action["content"], encoding="utf-8")
-                    observation = _observation("edit", True, stdout=f"updated file: {action['path']}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                existed = target.exists()
+                target.write_text(action["content"], encoding="utf-8")
+                verb = "updated" if existed else "created"
+                observation = _observation("write", True, stdout=f"{verb} file: {action['path']}")
             elif action_type == "read":
                 files, sections = [], []
                 for relative in action["paths"]:
@@ -77,7 +76,10 @@ class ActionExecutor:
                     source_context = {"files": files}
                     observation = _observation("read", True, stdout="\n".join(sections)[-self.sandbox_config.output_chars:])
             elif action_type == "run":
-                result = CommandSandbox(self.workspace, self.sandbox_config).run(action["cmd"])
+                backend = self.backend or create_execution_backend(
+                    self.workspace, self.sandbox_config
+                )
+                result = backend.run(action["cmd"])
                 observation = _observation(
                     "run",
                     result.exit_code == 0 and not result.timed_out,
@@ -86,11 +88,11 @@ class ActionExecutor:
                     stdout=result.stdout,
                     stderr=result.stderr,
                 )
-            elif action_type == "report":
+            elif action_type == "finish":
                 target = safe_path(self.workspace, action["path"], write=True)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(action["content"], encoding="utf-8")
-                observation = _observation("report", True, stdout=f"written file: {action['path']}")
+                observation = _observation("finish", True, stdout=f"written file: {action['path']}")
             else:
                 raise ValueError(f"unsupported action type: {action_type}")
         except (OSError, UnicodeError, ValueError, RuntimeError) as exc:

@@ -10,7 +10,7 @@ from typing import Any
 
 from .client import OpenAICompatibleClient, extract_json_object
 from .config import RuntimeConfig, SandboxConfig
-from .errors import HarnessError, MemoryStateError, ProtocolError, RecoveryError
+from .errors import HarnessError, ProtocolError, RecoveryError
 from .runtime import AgentSession
 from .sandbox import CommandSandbox
 from .schemas import REGISTRY
@@ -36,6 +36,9 @@ def _runtime_config(args: argparse.Namespace) -> RuntimeConfig:
         backend=backend,
         timeout_sec=getattr(args, "timeout", 120),
         cpu_time_sec=getattr(args, "timeout", 120),
+        docker_image=getattr(args, "docker_image", "dualthink-agent-runtime:py310"),
+        docker_cpus=getattr(args, "docker_cpus", 2.0),
+        docker_tmpfs_mb=getattr(args, "docker_tmpfs_mb", 256),
     )
     return RuntimeConfig(
         max_turns=getattr(args, "max_turns", 20),
@@ -54,7 +57,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 def cmd_input(args: argparse.Namespace) -> int:
-    _print(AgentSession.open(args.session_dir).current_input())
+    print(AgentSession.open(args.session_dir).current_input())
     return 0
 
 
@@ -64,7 +67,7 @@ def cmd_step(args: argparse.Namespace) -> int:
     _print({
         "environment_result": event["environment_result"],
         "terminal_status": session.state["terminal_status"],
-        "current_summary": session.state["summary"],
+        "current_state": session.state["summary"],
     })
     return 0
 
@@ -84,7 +87,7 @@ def cmd_recover(args: argparse.Namespace) -> int:
         "recovered": True,
         "terminal_status": session.state["terminal_status"],
         "turn_id": session.state["turn_id"],
-        "current_summary": session.state["summary"],
+        "current_state": session.state["summary"],
     })
     return 0
 
@@ -122,7 +125,7 @@ def cmd_rollout(args: argparse.Namespace) -> int:
     ):
         messages = [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": json.dumps(session.current_input(), ensure_ascii=False)},
+            {"role": "user", "content": session.current_input()},
         ]
         output = None
         for retry in range(2):
@@ -149,8 +152,6 @@ def cmd_rollout(args: argparse.Namespace) -> int:
         except ProtocolError as exc:
             invalid_attempts.append({"turn_id": session.state["turn_id"], "error": str(exc), "output": output})
             session.mark_terminal("protocol_failure", str(exc))
-        except MemoryStateError:
-            pass
     if session.state["terminal_status"] == "running":
         session.mark_terminal("max_turns", "configured turn limit reached")
     trajectory = session.trajectory()
@@ -166,11 +167,20 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_runtime_flags(target: argparse.ArgumentParser) -> None:
-        target.add_argument("--sandbox", choices=("bubblewrap", "process"), default="bubblewrap")
+        target.add_argument(
+            "--sandbox", choices=("bubblewrap", "docker", "process"), default="bubblewrap"
+        )
         target.add_argument("--allow-unsafe-process", action="store_true")
         target.add_argument("--timeout", type=int, default=120)
         target.add_argument("--max-turns", type=int, default=20)
         target.add_argument("--no-progress-limit", type=int, default=5)
+        target.add_argument(
+            "--docker-image",
+            default="dualthink-agent-runtime:py310",
+            help="prebuilt image used when --sandbox docker",
+        )
+        target.add_argument("--docker-cpus", type=float, default=2.0)
+        target.add_argument("--docker-tmpfs-mb", type=int, default=256)
 
     init = sub.add_parser("init", help="create or reset a task session")
     init.add_argument("--task-dir", type=Path, required=True)
