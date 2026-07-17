@@ -24,7 +24,7 @@ class SandboxConfig:
     max_open_files: int = 256
     max_processes: int = 256
     output_chars: int = 8000
-    source_chars: int = 20000
+    source_chars: int = 8000
     deny_network: bool = True
     docker_image: str = "dualthink-agent-runtime:py310"
     docker_cpus: float = 2.0

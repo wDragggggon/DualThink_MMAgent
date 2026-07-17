@@ -14,14 +14,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 def make_workspace(task_dir: Path, destination: Path) -> Path:
     """Create a clean model-visible workspace containing public inputs only."""
-    source = task_dir / "test"
+    source = task_dir / "test/data"
     if not source.is_dir():
-        raise FileNotFoundError(f"public task directory is missing: {source}")
+        raise FileNotFoundError(f"public data directory is missing: {source}")
     workspace = destination / "workspace"
     if workspace.exists():
         shutil.rmtree(workspace)
     workspace.mkdir(parents=True)
-    shutil.copytree(source, workspace / "test")
+    shutil.copytree(source, workspace / "test/data")
     return workspace
 
 

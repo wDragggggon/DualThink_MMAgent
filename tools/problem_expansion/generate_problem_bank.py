@@ -11,6 +11,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -25,6 +26,7 @@ except ImportError:  # Support direct script execution.
 
 
 DEFAULT_OUTPUT = Path("agentic_training/problems")
+VALIDATION_RATIO = 0.05
 
 
 SCENE_BY_ID = {scene[0]: scene for scene in SCENES}
@@ -149,6 +151,161 @@ FIELD_DESCRIPTIONS = {
 }
 
 
+PARAMETER_DESCRIPTIONS = {
+    "alpha": "事件阈值或算法超参数；具体用途由当前任务目标说明。",
+    "outcomes": "离散随机变量的全部可能取值，顺序与 probabilities 一一对应。",
+    "probabilities": "outcomes 中各取值对应的概率质量，使用前应检查并归一化。",
+    "event_definition": "需要计算概率的事件定义。",
+    "positive_words": "计为正向情感的词语列表。",
+    "negative_words": "计为负向情感的词语列表。",
+    "text_column": "需要处理的文本字段名。",
+    "target_column": "训练阶段使用的目标字段名。",
+    "feature_columns": "参与计算或建模的输入字段列表。",
+    "analysis_column": "执行统计分析的数值字段名。",
+    "group_column": "区分比较组别的字段名。",
+    "data_role": "公开数据字段在本任务中的计算关系。",
+    "equation": "本任务采用的公开计算方程。",
+    "equations": "本任务采用的公开方程组。",
+    "objective": "需要优化的目标及方向。",
+    "metric": "用于衡量结果质量的指标。",
+    "result_metric": "结果中必须报告的量化指标。",
+    "method": "题目指定或建议采用的计算方法。",
+    "tolerance": "数值算法的停止容差。",
+    "solver_tolerance": "数值求解器的停止容差。",
+    "numeric_tolerance": "数值比较或约束检查使用的容差。",
+    "max_iterations": "迭代算法允许的最大迭代次数。",
+    "random_seed": "保证随机过程可复现的随机种子。",
+    "confidence_level": "区间估计或检验使用的置信水平。",
+    "threshold": "判定事件、类别或异常状态的阈值。",
+    "window": "滚动计算或局部处理使用的窗口长度。",
+    "window_size": "滚动计算或局部处理使用的窗口长度。",
+    "history_window": "仅使用历史记录计算统计量的窗口长度。",
+    "horizon": "需要模拟或预测的未来步数。",
+    "top_k": "按得分返回的前 K 个结果数量。",
+    "folds": "交叉验证的折数。",
+    "train_split": "用于拟合模型的数据分区名称。",
+    "prediction_split": "需要生成输出的数据分区名称。",
+    "tie_break": "多个结果同分时使用的稳定选择规则。",
+    "language": "输入文本采用的语言或语言区域标识。",
+    "token_unit": "文本切分和计数时采用的基本单位。",
+    "allow_preemption": "工序执行过程中是否允许中断后继续。",
+    "boundary_included": "几何边界上的点是否视为位于区域内部。",
+    "continuous_decisions": "决策变量是否允许取连续值。",
+    "integer_decisions": "决策变量是否必须取整数。",
+    "directed": "网络边是否具有方向。",
+    "strict": "序列关系是否要求严格不等。",
+    "unlimited_use": "每个候选元素是否允许重复使用。",
+    "forecast_all_future_rows": "是否需要为所有未来记录生成预测。",
+    "return_path": "结果中是否需要包含重建后的路径。",
+    "return_reconstruction": "结果中是否需要给出一个可行解的具体重建。",
+    "return_all_matches": "是否返回全部匹配位置。",
+    "report_peak": "结果中是否需要报告峰值及其位置。",
+    "nonnegative_states": "状态变量是否必须保持非负。",
+    "enforce_nonnegative": "数值积分过程中是否强制状态保持非负。",
+    "same_job_order_on_resources": "同一作业的工序是否必须在各资源上保持既定顺序。",
+    "known_future_features": "预测时可以提前获得的未来特征字段。",
+    "season_length": "时间序列中一个完整季节周期包含的步数。",
+    "time_origin": "排程或仿真时间轴的起始时刻。",
+    "unit_system": "物理量采用的单位制。",
+    "index_base": "序列位置和查询区间采用的起始下标。",
+    "epsilon": "浮点比较和几何边界判断使用的小正数容差。",
+    "gravity": "计算中采用的重力加速度。",
+    "gravitational_constant": "轨道计算中采用的万有引力常数。",
+    "conductivity": "材料的导热系数。",
+    "fluid_density": "流体密度。",
+    "specific_heat": "材料或介质的比热容。",
+    "central_mass": "轨道系统中心天体的质量。",
+    "spring_constant": "弹簧的劲度系数。",
+    "focal_length": "薄透镜的焦距。",
+    "object_distance": "物体到透镜的距离。",
+    "prior": "目标事件发生的先验概率。",
+    "sensitivity": "条件为真时检测为阳性的概率。",
+    "specificity": "条件为假时检测为阴性的概率。",
+    "transition_matrix": "马尔可夫过程的状态转移概率矩阵。",
+    "payoff_matrix": "零和博弈中行玩家的收益矩阵。",
+    "covariance": "随机变量或资产收益之间的协方差矩阵。",
+    "expected_returns": "各资产对应的期望收益率。",
+    "risk_aversion": "目标函数中对风险惩罚的强度。",
+    "precedence": "定义活动或工序先后关系的字段。",
+    "comparison": "需要进行统计比较的组别组合。",
+    "alternative": "统计检验采用的备择假设方向。",
+    "stability_rule": "系统稳定运行必须满足的条件。",
+    "minimum_average_quality": "混合方案需要达到的最低平均质量。",
+    "minimum_service_ratio": "必须满足的最低需求服务比例。",
+    "service_quantile": "库存或服务决策采用的需求分位数。",
+    "smoothing_alpha": "平滑更新中新观测所占的权重。",
+    "filter_alpha": "递推滤波中新观测所占的权重。",
+    "ngram_order": "语言模型使用的连续字符或词项数量。",
+    "distance_metric": "计算对象间距离时采用的度量。",
+    "coordinates": "用于空间计算的坐标字段。",
+    "candidate_coordinates": "候选设施或节点的坐标字段。",
+    "depot": "路径规划中配送中心的坐标。",
+    "rotation_deg": "坐标变换的旋转角度，单位为度。",
+    "scale": "坐标变换的统一缩放比例。",
+    "translation": "坐标变换使用的平移向量。",
+}
+
+
+PARAMETER_TOKEN_LABELS = {
+    "absolute": "绝对", "active": "激活", "allocation": "分配", "alternative": "备择假设",
+    "annual": "年度", "arrival": "到达", "average": "平均", "barrier": "边界",
+    "base": "基础", "benefit": "收益", "bin": "容器", "boundary": "边界",
+    "budget": "预算", "candidate": "候选", "capacity": "容量", "central": "中心",
+    "cluster": "簇", "column": "字段", "columns": "字段列表", "component": "组件",
+    "confidence": "置信", "constraint": "约束", "constraints": "约束列表", "contact": "接触",
+    "cost": "成本", "count": "数量", "coverage": "覆盖", "customer": "客户",
+    "decision": "决策", "definition": "定义", "demand": "需求", "density": "密度",
+    "difference": "差分", "distance": "距离", "duration": "时长", "edge": "边",
+    "event": "事件", "expected": "期望", "feature": "特征", "filter": "滤波",
+    "fixed": "固定", "flow": "流量", "fraction": "比例", "frequency": "频率",
+    "group": "分组", "holding": "持有", "initial": "初始", "input": "输入",
+    "interval": "区间", "item": "项目", "lag": "滞后", "length": "长度",
+    "limit": "上限", "loss": "损失", "machine": "机器", "maximum": "最大",
+    "minimum": "最小", "model": "模型", "node": "节点", "normalization": "归一化",
+    "objective": "目标", "operation": "操作", "order": "顺序", "output": "输出",
+    "pair": "配对", "period": "周期", "population": "总体", "probability": "概率",
+    "query": "查询", "rate": "比率", "recovery": "恢复", "reference": "参考",
+    "resource": "资源", "result": "结果", "return": "返回内容", "risk": "风险",
+    "scale": "尺度", "scenario": "情景", "segment": "分段", "selection": "选择",
+    "service": "服务", "signal": "信号", "size": "规模", "smoothing": "平滑",
+    "source": "源点", "specific": "特定", "stage": "阶段", "start": "起点",
+    "state": "状态", "statistic": "统计量", "step": "步长", "supply": "供给",
+    "target": "目标", "text": "文本", "time": "时间", "total": "总量",
+    "translation": "平移", "unit": "单位", "upper": "上界", "value": "数值",
+    "vector": "向量", "warehouse": "仓库", "weight": "权重",
+}
+
+
+def parameter_description(name: str, value: Any) -> str:
+    if name in PARAMETER_DESCRIPTIONS:
+        return PARAMETER_DESCRIPTIONS[name]
+    if name.endswith("_column"):
+        return "题目中承担相应用途的输入字段名。"
+    if name.endswith("_columns"):
+        return "题目中承担相应用途的输入字段列表。"
+    if name.endswith("_candidates") or name.endswith("_options"):
+        return "算法需要比较或选择的候选取值列表。"
+    if name.endswith("_probability"):
+        return "对应随机事件发生的概率，取值应位于 0 到 1。"
+    if name.endswith("_rate") or name.endswith("_ratio") or name.endswith("_fraction"):
+        return "对应过程使用的比率或比例参数。"
+    if name.endswith("_threshold"):
+        return "对应判定规则使用的阈值。"
+    if name.endswith("_count") or name.endswith("_size"):
+        return "对应对象、资源或结构的数量规模。"
+    if name.endswith("_cost"):
+        return "对应决策项的成本参数。"
+    if name.endswith("_capacity"):
+        return "对应资源或容器的容量上限。"
+    if isinstance(value, bool):
+        return "控制是否启用该公开规则的布尔开关。"
+    if isinstance(value, list):
+        return "该任务使用的一组公开候选值、字段或结构参数。"
+    if isinstance(value, dict):
+        return "该任务使用的公开映射关系。"
+    return "该任务使用的公开计算参数，具体作用由参数名和任务目标共同确定。"
+
+
 def stable_seed(*parts: object) -> int:
     payload = "|".join(str(part) for part in parts).encode("utf-8")
     return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
@@ -158,6 +315,167 @@ def json_value(value: Any) -> str:
     if isinstance(value, (dict, list, tuple)):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     return str(value)
+
+
+# These values are useful to the generator or evaluator but must never become
+# model-visible task data. Public problem semantics live in the natural goal,
+# input files, hard requirements and output contract instead.
+INTERNAL_ONLY_CONFIG_KEYS = {
+    "alpha_candidates",
+    "bootstrap_samples",
+    "c_candidates",
+    "data_role",
+    "expected_fraction",
+    "feature_columns",
+    "features",
+    "folds",
+    "iterations",
+    "kernel",
+    "lag_candidates",
+    "max_estimators",
+    "max_iterations",
+    "method",
+    "metric",
+    "model",
+    "neighbors",
+    "normalize",
+    "normalization",
+    "objective",
+    "operation",
+    "quadrature",
+    "random_seed",
+    "regularization",
+    "replications",
+    "result_metric",
+    "solver_tolerance",
+    "standardize",
+    "tolerance",
+    "vectorizer",
+    "verify",
+}
+
+
+# Several historical families differ only by the algorithm used to generate a
+# teacher solution. Once methods are hidden, they are the same public problem
+# family and must stay in the same split and overlap group.
+PUBLIC_FAMILY_GROUPS = {
+    "bisection_root": "scalar_root_solving",
+    "newton_monotone_root": "scalar_root_solving",
+    "binary_classification": "binary_tabular_prediction",
+    "knn_classification": "binary_tabular_prediction",
+    "multiclass_classification": "multiclass_tabular_prediction",
+    "svm_classification": "multiclass_tabular_prediction",
+    "tabular_regression": "tabular_continuous_prediction",
+    "regularized_linear_model": "tabular_continuous_prediction",
+    "gradient_boosting_regression": "tabular_continuous_prediction",
+    "time_series_forecasting": "time_series_future_prediction",
+    "exponential_smoothing": "time_series_future_prediction",
+    "autoregressive_forecast": "time_series_future_prediction",
+    "seasonal_naive": "time_series_future_prediction",
+    "trend_seasonal_regression": "time_series_future_prediction",
+    "text_topic_classification": "supervised_text_classification",
+    "naive_bayes_text": "supervised_text_classification",
+    "discrete_event_queue": "queue_delay_simulation",
+    "traffic_simulation": "queue_delay_simulation",
+    "runge_kutta_ode": "first_order_ode_trajectory",
+    "euler_ode": "first_order_ode_trajectory",
+    "signal_moving_average": "signal_smoothing",
+    "median_filter": "signal_smoothing",
+    "lowpass_iir": "signal_smoothing",
+}
+
+
+def public_family(family: str) -> str:
+    return PUBLIC_FAMILY_GROUPS.get(family, family)
+
+
+DIRECTION_PUBLIC_BASE_FIELDS = {
+    "statistics_probability": {"case_id"},
+    "tabular_machine_learning": {"split", "feature_a", "feature_b", "feature_c", "category"},
+    "time_series": {"series_id", "timestamp", "value", "promotion", "external_index", "is_future"},
+    "natural_language_processing": {"split"},
+    "graph_network": {"source", "target"},
+    "simulation": {
+        "arrival_rate", "service_rate", "demand_mean", "demand_std",
+        "capacity", "event_probability", "impact",
+    },
+    "scheduling_resource": {
+        "job_id", "sequence", "compatible_resources", "duration",
+        "release_time", "due_time", "priority",
+    },
+    "ode_control": {
+        "initial_state", "t_start", "t_end", "step_size",
+        "parameter_a", "parameter_b", "parameter_c", "setpoint",
+    },
+    "signal_processing": {"series_id", "time", "value", "sampling_rate"},
+    "computational_geometry": {"case_id"},
+    "operations_planning": {"entity_id", "period"},
+}
+
+
+FAMILY_PUBLIC_FIELD_OVERRIDES = {
+    "bayes_diagnostic": {"case_id", "outcome"},
+    "markov_stationary": {"case_id"},
+    "probability_expectation": {"case_id"},
+    "zero_sum_game_2x2": {"case_id"},
+    "binary_classification": {"binary_target"},
+    "knn_classification": {"binary_target"},
+    "multiclass_classification": {"class_target"},
+    "svm_classification": {"class_target"},
+    "tabular_regression": {"numeric_target"},
+    "regularized_linear_model": {"numeric_target"},
+    "gradient_boosting_regression": {"numeric_target"},
+    "feature_selection_cv": {"numeric_target"},
+    "text_topic_classification": {"text", "topic"},
+    "naive_bayes_text": {"text", "label"},
+    "projectile_motion": {"initial_velocity", "angle_deg"},
+    "spring_mass_energy": {"mass", "length", "spring_constant"},
+    "thermal_energy_balance": {"mass", "temperature_left", "temperature_right"},
+    "orbital_velocity": {"length"},
+    "longest_increasing_subsequence": {"sequence"},
+    "matrix_chain_order": {"sequence"},
+    "prefix_sum_queries": {"sequence"},
+    "sliding_window_extreme": {"sequence"},
+    "union_find_connectivity": {"sequence"},
+    "finite_horizon_game": {"sequence"},
+    "subset_sum": {"sequence", "target"},
+    "cellular_automaton": {"sequence", "rules"},
+    "linear_program_vertex": {"cost", "value", "weight", "resource_a", "resource_b"},
+    "robust_scenario_optimization": {"cost", "value", "weight"},
+}
+
+
+def _setting_tokens(value: Any) -> set[str]:
+    if isinstance(value, dict):
+        return set().union(*(_setting_tokens(item) for item in value.values()), set())
+    if isinstance(value, (list, tuple, set)):
+        return set().union(*(_setting_tokens(item) for item in value), set())
+    if not isinstance(value, str):
+        return set()
+    return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", value))
+
+
+def public_rows(
+    direction: str,
+    family: str,
+    primary_key: str,
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    available = set(rows[0])
+    selected = {primary_key}
+    selected.update(DIRECTION_PUBLIC_BASE_FIELDS.get(direction, set()))
+    selected.update(FAMILY_PUBLIC_FIELD_OVERRIDES.get(family, set()))
+    selected.update(_setting_tokens(FAMILY_SETTINGS[family]) & available)
+    ordered = [field for field in rows[0] if field in selected]
+    return [{field: row[field] for field in ordered} for row in rows]
+
+
+def public_configuration(config: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in config.items()
+        if key not in INTERNAL_ONLY_CONFIG_KEYS
+    }
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -193,7 +511,11 @@ FAMILY_SETTINGS: dict[str, dict[str, Any]] = {
     "markov_stationary": {"transition_matrix": [[0.72, 0.18, 0.10], [0.20, 0.65, 0.15], [0.12, 0.28, 0.60]], "result_metric": "stationary_distribution"},
     "outlier_zscore": {"analysis_column": "value", "threshold": 2.5, "method": "median_and_mad"},
     "pca_variance": {"feature_columns": ["value", "feature_x", "feature_y"], "standardize": True},
-    "probability_expectation": {"outcomes": [0, 1, 2, 3], "probabilities": [0.1, 0.25, 0.4, 0.25]},
+    "probability_expectation": {
+        "outcomes": [0, 1, 2, 3],
+        "probabilities": [0.1, 0.25, 0.4, 0.25],
+        "event_definition": "outcome <= alpha",
+    },
     "queueing_mm1": {"arrival_column": "feature_x", "service_column": "weight", "stability_rule": "arrival_rate < service_rate"},
     "zero_sum_game_2x2": {"payoff_matrix": [[3.0, -1.0], [0.0, 2.0]], "result_metric": "mixed_strategies_and_game_value"},
     "confidence_interval": {"analysis_column": "value", "confidence_level": 0.95},
@@ -768,9 +1090,10 @@ def materialize_data(
     if schema_id == "wide_table":
         filename = f"{record_name}.csv"
         write_csv(data_dir / filename, rows)
+        fields = "、".join(rows[0])
         input_files.append({
             "path": f"test/data/{filename}",
-            "description": "公开宽表数据；每行是一条完整记录，字段可直接按列读取。",
+            "description": f"公开宽表数据，每行一条记录；字段为 {fields}。",
         })
     elif schema_id == "relational_split":
         base_rows, detail_rows = split_rows(primary_key, rows)
@@ -778,14 +1101,16 @@ def materialize_data(
         detail_name = f"{record_name}_details.csv"
         write_csv(data_dir / base_name, base_rows)
         write_csv(data_dir / detail_name, detail_rows)
+        base_fields = "、".join(base_rows[0])
+        detail_fields = "、".join(detail_rows[0])
         input_files.extend([
             {
                 "path": f"test/data/{base_name}",
-                "description": f"公开基础属性表，以 `{primary_key}` 唯一标识记录。",
+                "description": f"公开基础属性表，以 `{primary_key}` 唯一标识；字段为 {base_fields}。",
             },
             {
                 "path": f"test/data/{detail_name}",
-                "description": f"公开补充属性表，需要通过 `{primary_key}` 与基础表一对一连接。",
+                "description": f"公开补充属性表，通过 `{primary_key}` 与基础表一对一连接；字段为 {detail_fields}。",
             },
         ])
     elif schema_id == "long_table":
@@ -796,9 +1121,13 @@ def materialize_data(
                     long_rows.append({primary_key: row[primary_key], "field": field, "value": json_value(value)})
         filename = f"{record_name}_long.csv"
         write_csv(data_dir / filename, long_rows)
+        restored_fields = "、".join(field for field in rows[0] if field != primary_key)
         input_files.append({
             "path": f"test/data/{filename}",
-            "description": f"公开长表数据；同一 `{primary_key}` 对应多行字段和值，需透视还原记录。",
+            "description": (
+                f"公开长表数据，列为 {primary_key}、field、value；"
+                f"field 可取 {restored_fields}，需按 `{primary_key}` 还原记录。"
+            ),
         })
         data_dictionary.update({"field": "原始属性名称。", "value": "原始属性值；列表或对象使用 JSON 字符串。"})
     elif schema_id == "json_payload":
@@ -808,27 +1137,50 @@ def materialize_data(
             payload_rows.append({primary_key: row[primary_key], "payload_json": payload})
         filename = f"{record_name}_payload.csv"
         write_csv(data_dir / filename, payload_rows)
+        payload_fields = "、".join(field for field in rows[0] if field != primary_key)
         input_files.append({
             "path": f"test/data/{filename}",
-            "description": f"公开记录表；`{primary_key}` 为主键，`payload_json` 需解析为 JSON 对象。",
+            "description": (
+                f"公开记录表，列为 {primary_key}、payload_json；"
+                f"payload_json 包含 {payload_fields}。"
+            ),
         })
         data_dictionary["payload_json"] = "包含该记录其余公开属性的 JSON 字符串。"
     else:
         raise KeyError(schema_id)
 
-    config_rows = [{"parameter": key, "value": json_value(value)} for key, value in config.items()]
-    write_csv(data_dir / "config.csv", config_rows)
-    input_files.append({
-        "path": "test/data/config.csv",
-        "description": "题目公开参数表，给出计算精度、边界条件或资源限制。",
-    })
-    data_dictionary.update({"parameter": "公开参数名称。", "value": "公开参数取值。"})
+    if config:
+        config_rows = [{"parameter": key, "value": json_value(value)} for key, value in config.items()]
+        write_csv(data_dir / "config.csv", config_rows)
+        parameter_names = "、".join(str(key) for key in config)
+        input_files.append({
+            "path": "test/data/config.csv",
+            "description": f"公开问题参数表，列为 parameter、value；参数项为 {parameter_names}。",
+        })
+        data_dictionary.update({"parameter": "公开参数名称。", "value": "公开参数取值。"})
     return input_files, data_dictionary
 
 
-def direction_constraints(direction: str, primary_key: str) -> list[str]:
+OUTPUT_VALUE_FIELDS = {
+    "result", "prediction", "forecast", "decision", "metric",
+    "resource_id", "start_time", "end_time",
+}
+
+
+def output_key_fields(output_fields: list[str]) -> list[str]:
+    keys: list[str] = []
+    for field in output_fields:
+        if field in OUTPUT_VALUE_FIELDS:
+            break
+        keys.append(field)
+    return keys or [output_fields[0]]
+
+
+def direction_constraints(direction: str, output_fields: list[str]) -> list[str]:
+    key_fields = output_key_fields(output_fields)
+    key_text = "、".join(f"`{field}`" for field in key_fields)
     common = [
-        f"输出必须完整覆盖要求处理的 `{primary_key}` 或题目指定结果主键，且不得出现重复主键。",
+        f"结果文件必须完整覆盖题目要求的 {key_text} 主键，且不得出现重复主键。",
         "数值结果不得包含 NaN 或无穷值；无法计算的边界情况必须在报告中明确说明。",
     ]
     extra = {
@@ -860,12 +1212,66 @@ def objective_constraint(objective: str) -> str:
     }[objective]
 
 
-def split_for_family(family_index: int) -> str:
-    if family_index < 8:
-        return "train"
-    if family_index == 8:
-        return "valid"
-    return "test"
+SPARSE_TIME_SERIES_FAMILIES = {
+    "sequence_pattern_detection", "change_point_detection", "rolling_anomaly",
+}
+
+
+def artifact_check_contract(
+    direction: str,
+    family: str,
+    output_fields: list[str],
+    rows: list[dict[str, Any]],
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    key_fields = output_key_fields(output_fields)
+
+    candidates = rows
+    if rows and "split" in rows[0] and any(str(row["split"]) == "predict" for row in rows):
+        candidates = [row for row in rows if str(row["split"]) == "predict"]
+    if (
+        rows and "is_future" in rows[0]
+        and family not in SPARSE_TIME_SERIES_FAMILIES
+        and any(int(row["is_future"]) == 1 for row in rows)
+    ):
+        candidates = [row for row in rows if int(row["is_future"]) == 1]
+
+    expected_keys: list[list[Any]] = []
+    exact_coverage = family not in SPARSE_TIME_SERIES_FAMILIES
+    if candidates and all(field in candidates[0] for field in key_fields):
+        expected_keys = sorted({tuple(row[field] for field in key_fields) for row in candidates})
+        expected_keys = [list(key) for key in expected_keys]
+    elif all(field in config for field in key_fields):
+        expected_keys = [[config[field] for field in key_fields]]
+    else:
+        exact_coverage = False
+
+    artifact: dict[str, Any] = {
+        "path": "submission/results.csv",
+        "key_fields": key_fields,
+        "unique": True,
+        "exact_coverage": exact_coverage,
+    }
+    if expected_keys and exact_coverage:
+        artifact["expected_keys"] = expected_keys
+
+    if direction == "scheduling_resource":
+        artifact["columns"] = {
+            "start_time": {"type": "number", "minimum": 0},
+            "end_time": {"type": "number", "minimum": 0},
+        }
+        artifact["relations"] = [
+            {"left": "end_time", "operator": ">=", "right": "start_time"},
+        ]
+    elif direction == "time_series" and family not in SPARSE_TIME_SERIES_FAMILIES:
+        artifact["columns"] = {"forecast": {"type": "number"}}
+    elif direction == "operations_planning" and config.get("integer_decisions") is True:
+        artifact["columns"] = {"decision": {"type": "integer", "minimum": 0}}
+
+    return {
+        "version": 1,
+        "artifacts": [artifact],
+    }
 
 
 def all_families() -> list[dict[str, Any]]:
@@ -883,7 +1289,6 @@ def all_families() -> list[dict[str, Any]]:
                 "operation": operation,
                 "family_index": family_index,
                 "global_family_index": len(families),
-                "split": split_for_family(family_index),
             })
     return families
 
@@ -910,6 +1315,100 @@ def family_combinations(family: dict[str, Any], seed: int) -> list[dict[str, Any
     return combinations + remainder
 
 
+def assign_dataset_splits(
+    selected: list[dict[str, Any]],
+    seed: int,
+    validation_ratio: float = VALIDATION_RATIO,
+) -> list[dict[str, Any]]:
+    """Create a small in-distribution validation split without holding out families."""
+    assigned = [dict(item, split="train") for item in selected]
+    family_counts = Counter(item["family"] for item in assigned)
+    eligible_families = {
+        family for family, count in family_counts.items() if count >= 2
+    }
+    validation_target = min(
+        round(len(assigned) * validation_ratio),
+        len(eligible_families),
+    )
+    if validation_target <= 0:
+        return assigned
+
+    directions = sorted({item["direction"] for item in assigned})
+    base_quota, remainder = divmod(validation_target, len(directions))
+    direction_order = sorted(
+        directions,
+        key=lambda direction: stable_seed(seed, "validation_direction", direction),
+    )
+    quotas = {
+        direction: base_quota + int(index < remainder)
+        for index, direction in enumerate(direction_order)
+    }
+
+    used_families: set[str] = set()
+    selected_indexes: set[int] = set()
+    schema_counts: Counter[str] = Counter()
+    objective_counts: Counter[str] = Counter()
+    scene_counts: Counter[str] = Counter()
+
+    def candidate_key(index: int) -> tuple[int, int, int]:
+        item = assigned[index]
+        schema = item["schema"][0]
+        objective = item["objective"][0]
+        scene = item["scene"][0]
+        novelty = (
+            8 * int(schema_counts[schema] == 0)
+            + 8 * int(objective_counts[objective] == 0)
+            + 2 * int(scene_counts[scene] == 0)
+        )
+        balance = -(
+            schema_counts[schema]
+            + objective_counts[objective]
+            + scene_counts[scene]
+        )
+        tie_break = -stable_seed(
+            seed,
+            "validation_item",
+            item["family"],
+            item["variant_rank"],
+        )
+        return novelty, balance, tie_break
+
+    def choose(indexes: list[int], count: int) -> None:
+        for _ in range(count):
+            candidates = [
+                index for index in indexes
+                if index not in selected_indexes
+                and assigned[index]["family"] in eligible_families
+                and assigned[index]["family"] not in used_families
+            ]
+            if not candidates:
+                return
+            chosen = max(candidates, key=candidate_key)
+            item = assigned[chosen]
+            selected_indexes.add(chosen)
+            used_families.add(item["family"])
+            schema_counts[item["schema"][0]] += 1
+            objective_counts[item["objective"][0]] += 1
+            scene_counts[item["scene"][0]] += 1
+
+    for direction in direction_order:
+        direction_indexes = [
+            index for index, item in enumerate(assigned)
+            if item["direction"] == direction
+        ]
+        choose(direction_indexes, quotas[direction])
+    if len(selected_indexes) < validation_target:
+        choose(list(range(len(assigned))), validation_target - len(selected_indexes))
+    if len(selected_indexes) != validation_target:
+        raise ValueError(
+            f"could only assign {len(selected_indexes)} of "
+            f"{validation_target} validation tasks"
+        )
+    for index in selected_indexes:
+        assigned[index]["split"] = "valid"
+    return assigned
+
+
 def select_combinations(count: int, seed: int) -> list[dict[str, Any]]:
     families = all_families()
     pools = [family_combinations(family, seed) for family in families]
@@ -930,7 +1429,7 @@ def select_combinations(count: int, seed: int) -> list[dict[str, Any]]:
         if not progressed:
             raise ValueError(f"could only construct {len(selected)} unique combinations")
         rank += 1
-    return selected
+    return assign_dataset_splits(selected, seed)
 
 
 def read_seed_families(output_root: Path) -> tuple[list[str], dict[str, str]]:
@@ -964,41 +1463,41 @@ def build_problem(
     seed: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     scene_id, scene_name, scene_background = item["scene"]
-    schema_id, schema_name, schema_description = item["schema"]
-    objective_id, objective_text = item["objective"]
+    schema_id, schema_name, _schema_description = item["schema"]
+    objective_id, _objective_text = item["objective"]
     signature_source = f"{item['family']}|{scene_id}|{schema_id}|{objective_id}"
     signature = hashlib.sha256(signature_source.encode("utf-8")).hexdigest()[:16]
     rng = random.Random(stable_seed(seed, signature))
     primary_key, rows, config = build_records(item["direction"], item["family"], rng)
     validate_generated_records(item["family"], primary_key, rows, config)
+    rows = public_rows(item["direction"], item["family"], primary_key, rows)
+    visible_config = public_configuration(config)
     input_files, data_dictionary = materialize_data(
         task_dir / "test" / "data",
         item["record_name"],
         primary_key,
         rows,
-        config,
+        visible_config,
         schema_id,
     )
+    parameter_dictionary = {
+        name: parameter_description(name, value)
+        for name, value in visible_config.items()
+    }
 
-    title = f"{scene_name}：{item['family_label']}（{schema_name}）"
-    family_definition = json.dumps(FAMILY_SETTINGS[item["family"]], ensure_ascii=False, separators=(",", ":"))
-    task = (
-        f"读取给定公开文件，先按照{schema_description}恢复可计算的数据对象。"
-        f"随后完成以下任务：{item['operation']}"
-        f"本子任务的核心定义与参数解释为：{family_definition}；完整参数值同时列在 config.csv 中。"
-        f"本题{objective_text}"
-        "请使用 Python 生成规定的结果文件和简要报告；报告应说明数据处理、方法、关键参数、结果指标与约束满足情况。"
-    )
+    title = f"{scene_name}公开数据求解任务"
+    problem_text = f"{scene_background}请根据提供的公开输入完成可复现的计算任务。"
+    task = item["operation"]
     output_fields = item["output_fields"]
     required_outputs = [
         {
             "path": "submission/results.csv",
             "fields": output_fields,
-            "description": f"{item['family_label']}的结构化结果，必须使用规定字段。",
+            "description": "任务结果，必须使用规定字段并完整覆盖要求的主键。",
         },
         {
             "path": "submission/report.md",
-            "description": "说明方法、参数、量化结果、约束检查和已知局限。",
+            "description": "简要说明所做工作、运行结果和约束满足情况。",
         },
     ]
     problem = {
@@ -1006,13 +1505,14 @@ def build_problem(
         "title": title,
         "language": "zh-CN",
         "background": scene_background,
+        "problem": problem_text,
+        "goal": task,
         "task": task,
         "input_files": input_files,
         "data_dictionary": data_dictionary,
-        "constraints": [
-            *direction_constraints(item["direction"], primary_key),
-            objective_constraint(objective_id),
-        ],
+        "parameter_dictionary": parameter_dictionary,
+        "constraints": direction_constraints(item["direction"], output_fields),
+        "requirements": direction_constraints(item["direction"], output_fields),
         "required_outputs": required_outputs,
         "submission_directory": "submission",
         "notes": [
@@ -1026,12 +1526,25 @@ def build_problem(
         json.dumps(problem, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    runtime_dir = task_dir / "runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "artifact_checks.json").write_text(
+        json.dumps(
+            artifact_check_contract(
+                item["direction"], item["family"], output_fields, rows, config,
+            ),
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
     manifest_entry = {
         "problem_id": problem_id,
         "title": title,
         "direction": item["direction"],
         "direction_name": item["direction_name"],
         "family": item["family"],
+        "public_family": public_family(item["family"]),
         "family_label": item["family_label"],
         "scene": scene_id,
         "scene_name": scene_name,

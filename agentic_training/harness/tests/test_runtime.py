@@ -15,14 +15,15 @@ from agentic_training.harness import (
     SessionEnvironment,
     validate_action_output,
     validate_observation,
+    validate_public_artifacts,
     validate_summary,
 )
 from agentic_training.harness.executor import ActionExecutor
 from agentic_training.harness.sandbox import CommandSandbox
 
 
-def output(action: dict, reason: str, state_delta: str = "") -> dict:
-    return {"reason": reason, "action": action, "state_delta": state_delta}
+def output(action: dict, reason: str) -> dict:
+    return {"reason": reason, "action": action}
 
 
 class RuntimeTest(unittest.TestCase):
@@ -54,6 +55,24 @@ class RuntimeTest(unittest.TestCase):
         }
         (self.task / "test/test.json").write_text(
             json.dumps(problem, ensure_ascii=False), encoding="utf-8"
+        )
+        runtime = self.task / "runtime"
+        runtime.mkdir()
+        (runtime / "artifact_checks.json").write_text(
+            json.dumps({
+                "version": 1,
+                "artifacts": [{
+                    "path": "submission/result.csv",
+                    "key_fields": ["id"],
+                    "expected_keys": [["a"], ["b"]],
+                    "unique": True,
+                    "exact_coverage": True,
+                    "columns": {
+                        "value2": {"type": "integer", "minimum": 0, "maximum": 10},
+                    },
+                }],
+            }, ensure_ascii=False),
+            encoding="utf-8",
         )
         self.config = RuntimeConfig(
             max_turns=8,
@@ -96,11 +115,23 @@ print(f"rows={{len(rows)}}")
         session = self.create_session()
         current = session.current_input()
         self.assertIsInstance(current, str)
-        self.assertIn("# 任务", current)
+        self.assertIn("# 问题", current)
+        self.assertIn("# 输入", current)
+        self.assertIn("# 目标", current)
+        self.assertIn("# 要求", current)
+        self.assertIn("## 字段说明", current)
+        self.assertIn("id：记录主键。", current)
         self.assertIn("读取每一行，将 value 乘以 2", current)
-        self.assertIn("# 当前进度", current)
+        self.assertNotIn("# Summary", current)
+        self.assertNotIn("# Observation", current)
+        self.assertNotIn("请根据以上当前状态", current)
         self.assertNotIn('"current_summary"', current)
-        self.assertEqual(session.state["summary"]["step"], 0)
+        self.assertEqual(session.state["summary"], {
+            "reason_history": [],
+            "run_state": [],
+        })
+        self.assertTrue((session.workspace / "test/data/input.csv").is_file())
+        self.assertFalse((session.workspace / "test/test.json").exists())
 
     def test_environment_reset_and_step_contract(self) -> None:
         environment = SessionEnvironment(
@@ -112,7 +143,7 @@ print(f"rows={{len(rows)}}")
         self.assertEqual(initial["episode_id"], "environment_session")
         self.assertEqual(initial["turn_id"], 0)
         self.assertFalse(initial["done"])
-        self.assertIn("# 任务", initial["model_input"])
+        self.assertIn("# 问题", initial["model_input"])
 
         transition = environment.step(output(
             {
@@ -122,12 +153,13 @@ print(f"rows={{len(rows)}}")
                 "description": "读取公开 CSV 并生成逐行倍增结果的主程序",
             },
             "当前尚无主程序，需要先建立可执行基线再获得环境反馈。",
-            "已建立主程序，下一步执行并检查结果。",
         ))
         self.assertEqual(transition["turn_id"], 0)
         self.assertEqual(transition["environment_result"]["action"], "write")
         self.assertFalse(transition["done"])
-        self.assertIn("# 当前进度", transition["next_model_input"])
+        self.assertIn("# Summary", transition["next_model_input"])
+        self.assertIn("# Observation", transition["next_model_input"])
+        self.assertIn("当前尚无主程序，需要先建立可执行基线", transition["next_model_input"])
         json.dumps(transition, ensure_ascii=False)
 
         reopened = SessionEnvironment.open(self.root / "environment_session")
@@ -145,12 +177,10 @@ print(f"rows={{len(rows)}}")
                     "description": "读取公开 CSV 并生成逐行倍增结果的主程序",
                 },
                 "需要先实现一个直接、可复现的求解程序。",
-                "已编写主程序，下一步执行并检查公开产物反馈。",
             ),
             output(
                 {"type": "run", "cmd": "python solve.py"},
                 "主程序已存在，现在获取真实执行结果。",
-                "若执行和公开产物检查通过即可整理报告。",
             ),
             output(
                 {
@@ -159,15 +189,21 @@ print(f"rows={{len(rows)}}")
                     "content": "# 报告\n\n主程序执行成功，公开结果文件通过结构检查。\n",
                 },
                 "已有成功运行和公开产物检查证据，可以结束任务。",
-                "已生成最终报告。",
             ),
         ]
         events = [session.step(action) for action in actions]
-        self.assertIn("公开产物检查通过", events[1]["environment_result"]["results"]["stdout"])
+        self.assertIn("输出结构检查通过", events[1]["environment_result"]["results"]["stdout"])
         self.assertEqual(session.state["terminal_status"], "completed")
         self.assertTrue(session.trajectory()["quality_gate"]["passed"])
-        self.assertEqual(session.state["summary"]["step"], 3)
-        self.assertNotIn("status", session.state["summary"]["files"][0])
+        self.assertEqual(session.state["summary"]["reason_history"], [
+            action["reason"] for action in actions
+        ])
+        run_state = {
+            item["path"]: item for item in session.state["summary"]["run_state"]
+        }
+        self.assertEqual(run_state["solve.py"]["result"], "执行成功，输出检查通过")
+        self.assertEqual(run_state["submission/report.md"]["result"], "最终报告写入成功")
+        self.assertEqual(run_state["submission/result.csv"]["result"], "运行生成，输出检查通过")
 
         reopened = AgentSession.open(self.root / "session")
         self.assertEqual(reopened.state["turn_id"], 3)
@@ -198,8 +234,33 @@ print(f"rows={{len(rows)}}")
             "执行程序并读取公开检查结果。",
         ))
         self.assertTrue(event["environment_result"]["ok"])
-        self.assertIn("公开产物检查未通过", event["environment_result"]["results"]["stdout"])
+        self.assertIn("输出结构检查未通过", event["environment_result"]["results"]["stdout"])
         self.assertIn("字段应为", event["environment_result"]["results"]["stdout"])
+
+    def test_declared_contract_rejects_missing_duplicate_and_out_of_range_rows(self) -> None:
+        session = self.create_session()
+        output_path = session.workspace / "submission/result.csv"
+        output_path.parent.mkdir(parents=True)
+        output_path.write_text("id,value2\na,12\na,4\n", encoding="utf-8")
+        result = validate_public_artifacts(session.workspace, session.problem)
+        self.assertFalse(result["passed"])
+        joined = "\n".join(result["errors"])
+        self.assertIn("重复主键", joined)
+        self.assertIn("缺少要求主键", joined)
+        self.assertIn("超过上限", joined)
+
+    def test_json_payload_rejects_nested_non_finite_numbers(self) -> None:
+        session = self.create_session()
+        output_path = session.workspace / "submission/result.csv"
+        output_path.parent.mkdir(parents=True)
+        output_path.write_text(
+            'id,value2\na,"{""metric"":NaN}"\nb,4\n', encoding="utf-8"
+        )
+        session.problem["required_outputs"][0]["fields"] = ["id", "value2"]
+        session.problem["_artifact_checks"]["artifacts"][0].pop("columns")
+        result = validate_public_artifacts(session.workspace, session.problem)
+        self.assertFalse(result["passed"])
+        self.assertIn("不是有限数", "\n".join(result["errors"]))
 
     def test_read_then_overwrite_and_rerun(self) -> None:
         session = self.create_session()
@@ -207,7 +268,7 @@ print(f"rows={{len(rows)}}")
             {
                 "type": "write",
                 "path": "solve.py",
-                "content": "raise RuntimeError('broken')\n",
+                "content": "print(1 / 0)\n",
                 "description": "读取输入并生成结果的主程序",
             },
             "先实现主程序。",
@@ -217,11 +278,15 @@ print(f"rows={{len(rows)}}")
             "执行主程序获取真实反馈。",
         ))
         self.assertFalse(failed["environment_result"]["ok"])
+        self.assertIn("ZeroDivisionError", session.current_input())
         session.step(output(
             {"type": "read", "paths": ["solve.py"]},
             "报错与主程序相关，需要读取当前源码后再修改。",
         ))
-        self.assertIn("# 已读取的相关文件", session.current_input())
+        current = session.current_input()
+        self.assertIn("# Observation", current)
+        self.assertIn("===== solve.py =====", current)
+        self.assertNotIn("ZeroDivisionError", current)
         session.step(output(
             {
                 "type": "write",
@@ -230,7 +295,6 @@ print(f"rows={{len(rows)}}")
                 "description": "读取公开 CSV 并生成逐行倍增结果的主程序",
             },
             "结合报错和当前源码，覆盖写入修正版。",
-            "已修复主程序，下一步立即复跑。",
         ))
         repaired = session.step(output(
             {"type": "run", "cmd": "python solve.py"},
@@ -238,6 +302,53 @@ print(f"rows={{len(rows)}}")
         ))
         self.assertTrue(repaired["environment_result"]["ok"])
         self.assertIn("rows=2", repaired["environment_result"]["results"]["stdout"])
+
+    def test_process_feedback_hides_workspace_path(self) -> None:
+        session = self.create_session()
+        session.step(output(
+            {
+                "type": "write",
+                "path": "fail.py",
+                "content": (
+                    "from pathlib import Path\n"
+                    "raise RuntimeError(str(Path(__file__).resolve()))\n"
+                ),
+                "description": "用于验证错误反馈路径归一化的脚本",
+            },
+            "创建一个会返回源码路径的测试脚本。",
+        ))
+        failed = session.step(output(
+            {"type": "run", "cmd": "python fail.py"},
+            "运行脚本并检查错误反馈。",
+        ))
+        stderr = failed["environment_result"]["results"]["stderr"]
+        self.assertNotIn(str(session.workspace), stderr)
+        self.assertIn("./fail.py", stderr)
+
+    def test_read_data_returns_schema_and_bounded_preview(self) -> None:
+        rows = ["id,value", *(f"row_{index},{index}" for index in range(12))]
+        (self.task / "test/data/input.csv").write_text(
+            "\n".join(rows) + "\n", encoding="utf-8"
+        )
+        session = self.create_session()
+        event = session.step(output(
+            {"type": "read", "paths": ["test/data/input.csv"]},
+            "尚未确认公开输入结构；先读取压缩预览以确定字段，再编写直接处理完整文件的程序。",
+        ))
+        stdout = event["environment_result"]["results"]["stdout"]
+        self.assertIn("rows=12", stdout)
+        self.assertIn("columns=2", stdout)
+        self.assertIn("type=string", stdout)
+        self.assertIn("type=int", stdout)
+        self.assertIn("missing=0", stdout)
+        self.assertIn("样例：前 3 行", stdout)
+        self.assertIn("其余 9 行未注入模型上下文", stdout)
+        current = session.current_input()
+        self.assertIn("# Observation", current)
+        self.assertIn("===== test/data/input.csv =====", current)
+        self.assertIn("row_2,2", current)
+        self.assertNotIn("row_4,4", current)
+        self.assertNotIn("row_11,11", current)
 
     def test_interrupted_action_rolls_back(self) -> None:
         session = self.create_session()
@@ -295,9 +406,14 @@ print(f"rows={{len(rows)}}")
             "ok": False,
             "results": {"cmd": "python solve.py", "exit_code": 1, "stderr": "error"},
         })
-        validate_summary({"step": 0, "state": "尚未执行动作。", "files": []})
+        validate_summary({"reason_history": [], "run_state": []})
         with self.assertRaises(SchemaValidationError):
             validate_observation({"ok": True})
+        with self.assertRaises(SchemaValidationError):
+            validate_action_output(output(
+                {"type": "run", "cmd": "python - <<'PY'\nprint('inline')\nPY"},
+                "不应把多行程序塞入命令动作。",
+            ))
 
     def test_schema_allows_substantive_decision_reasoning(self) -> None:
         reasoning = (
@@ -310,7 +426,6 @@ print(f"rows={{len(rows)}}")
         validate_action_output(output(
             {"type": "read", "paths": ["solve.py"]},
             reasoning,
-            "公开输出字段仍不符合要求，下一步定位结果表构造逻辑。",
         ))
         self.assertGreater(len(reasoning), 600)
 

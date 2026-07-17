@@ -9,20 +9,20 @@
 模型每轮接收自然语言形式的：
 
 ```text
-题目 + 文件说明 + 当前进度 + 最新环境反馈 + 必要源码
+首轮：题目 + 文件说明 + 目标约束
+后续：此前原始 reason + 当前文件状态 + 最近一次环境反馈
 ```
 
 模型输出：
 
 ```json
 {
-  "reason": "当前状态 -> 目标差距 -> 动作选择 -> 选择依据与预期反馈",
-  "action": {},
-  "state_delta": "后续仍需保留的新事实"
+  "reason": "结合当前输入给出专业判断、必要推理和动作依据",
+  "action": {}
 }
 ```
 
-动作固定为 `write/read/run/finish`。`reason` 使用自适应推理预算，并遵循“当前状态 → 目标差距 → 动作选择 → 选择依据与预期反馈”的因果顺序；简单状态可以短，复杂算法、约束和调试状态允许充分展开。模型专注于任务理解、算法实现和下一步决策；Harness 负责状态存储、Schema 校验、命令隔离、文件登记、公开产物结构检查和恢复。
+动作固定为 `write/read/run/finish`。`reason` 不套固定句数或表面模板，由模型依据问题难度、已知证据和当前阻塞自然决定推理深度，只保留真正影响动作选择的信息。后续轮次原样保留此前每轮 `reason`，不启用摘要或压缩；运行时另行维护仅含当前文件及结果的 `run_state`，并只临时提供最新一次 Observation。模型专注于任务理解、算法实现和下一步决策；运行时负责 Schema 校验、数据预览、命令隔离、文件登记、公开产物结构检查和恢复。
 
 ## 目录
 
@@ -41,6 +41,7 @@ agentic_training/
 │   └── EXPANSION_AUDIT.md
 ├── prompts/
 │   └── system_prompt.md
+├── reports/                 # 可提交的训练报告与曲线
 ├── schemas/
 │   ├── action.schema.json
 │   ├── observation.schema.json
@@ -60,7 +61,8 @@ agentic_training/
 - 15 个方向、150 个算法或任务子族，每个子族 4 个组合变体。
 - 组合轴为算法/任务子族、兼容应用场景、数据结构和目标/约束；不是只替换标题名词。
 - 宽表、关系拆分、长表、JSON 载荷各 150 题；20 个应用场景均有覆盖。
-- 480/60/60 按子族划分，同一子族的变体不会跨训练、验证和测试划分。
+- 570/30 按任务划分为训练集和验证集，不在此阶段生成测试集。
+- 训练集覆盖全部 150 个子族；验证题来自训练已覆盖的子族，并分层覆盖全部方向、数据结构和目标类型。
 - 原 60 个种子任务族全部保留；不保留旧答案、轨迹、隐藏校验器或训练焦点字段。
 - 题面只包含任务所需的公开输入、字段、方程或算法配置、约束和输出契约。
 - 自动审计组合签名、污染词、文件完整性、数据载荷重复和跨子族 4-gram 重叠。
@@ -93,3 +95,7 @@ python3 tools/problem_expansion/audit_problem_bank.py \
 Protocol Warm-up 不以训练复杂自检器为目标。模型只需理解 Harness 返回的公开检查结果并据此继续或结束，避免把 4B 容量分散到“既求解又重新实现裁判”的任务上。
 
 实现与恢复说明见 [harness/README.md](harness/README.md)，方法设计见 [../docs/probe_guided_replay_tuning.md](../docs/probe_guided_replay_tuning.md)。
+
+## 最新训练结果
+
+Protocol Warm-up V1 已于 2026-07-17 完成。Qwen3.5-4B 使用双卡 BF16 LoRA 训练 2 epoch、250 step，最终验证 loss 为 0.6832，验证 Token Accuracy 为 84.90%。本机仅保留最终 `checkpoint-250` 及复现实验所需日志；完整数据、参数、曲线和结论见 [`reports/PROTOCOL_WARMUP_V1_TRAINING_REPORT.md`](reports/PROTOCOL_WARMUP_V1_TRAINING_REPORT.md)。

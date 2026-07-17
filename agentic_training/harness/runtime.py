@@ -23,7 +23,7 @@ from .state import SessionStore
 from .workspace import make_workspace
 
 
-STATE_VERSION = 2
+STATE_VERSION = 3
 
 
 class AgentSession:
@@ -57,6 +57,9 @@ class AgentSession:
             if workspace_path.exists():
                 shutil.rmtree(workspace_path)
         problem = json.loads((task_dir / "test/test.json").read_text(encoding="utf-8"))
+        checks_path = task_dir / "runtime/artifact_checks.json"
+        if checks_path.is_file():
+            problem["_artifact_checks"] = json.loads(checks_path.read_text(encoding="utf-8"))
         workspace = make_workspace(task_dir, session_dir)
         runtime_config = config or RuntimeConfig()
         state = {
@@ -68,7 +71,6 @@ class AgentSession:
             "turn_id": 0,
             "summary": initial_summary(),
             "latest_obs": None,
-            "source_context": None,
             "no_progress": 0,
             "terminal_status": "running",
             "terminal_detail": "",
@@ -134,7 +136,6 @@ class AgentSession:
             "turn_id": 0,
             "summary": initial_summary(),
             "latest_obs": None,
-            "source_context": None,
             "no_progress": 0,
             "terminal_status": "running",
             "terminal_detail": "",
@@ -145,13 +146,9 @@ class AgentSession:
             observation = event["environment_result"]
             state["summary"] = update_summary(
                 state["summary"], output, observation, event.get("files_changed", []),
-                event["turn_id"] + 1, state["problem"], Path(state["workspace"]),
+                state["problem"], Path(state["workspace"]),
             )
-            if output["action"]["type"] == "read" and observation["ok"]:
-                state["source_context"] = event.get("read_context")
-            else:
-                state["latest_obs"] = copy.deepcopy(observation)
-                state["source_context"] = None
+            state["latest_obs"] = copy.deepcopy(observation)
             if event.get("files_changed") or observation["ok"]:
                 state["no_progress"] = 0
             else:
@@ -169,7 +166,6 @@ class AgentSession:
             self.problem,
             self.state["summary"],
             self.state["latest_obs"],
-            self.state["source_context"],
         )
 
     def _check_protocol(self, output: dict[str, Any]) -> None:
@@ -234,7 +230,7 @@ class AgentSession:
         try:
             summary = update_summary(
                 self.state["summary"], output, observation, changed,
-                turn_id + 1, self.problem, self.workspace,
+                self.problem, self.workspace,
             )
         except SchemaValidationError as exc:
             self.store.append({"kind": "result", "turn_id": turn_id, "event": event})
@@ -249,11 +245,7 @@ class AgentSession:
             self.store.clear_workspace_backup()
             raise
         self.state["summary"] = summary
-        if action["type"] == "read" and observation["ok"]:
-            self.state["source_context"] = copy.deepcopy(read_context)
-        else:
-            self.state["latest_obs"] = copy.deepcopy(observation)
-            self.state["source_context"] = None
+        self.state["latest_obs"] = copy.deepcopy(observation)
         if changed or observation["ok"]:
             self.state["no_progress"] = 0
         else:

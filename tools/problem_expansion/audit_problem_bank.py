@@ -33,6 +33,62 @@ CONTAMINATION_TERMS = (
     "学生模型",
 )
 
+METHOD_LEAKAGE_TERMS = (
+    "二分法",
+    "牛顿法",
+    "最小二乘",
+    "幂法",
+    "近邻分类",
+    "支持向量",
+    "梯度提升",
+    "指数平滑",
+    "自回归模型",
+    "朴素贝叶斯",
+    "动态规划",
+    "runge-kutta",
+    "rk4",
+    "显式欧拉",
+    "rfft",
+    "kmp",
+    "tfidf",
+    "monotone_chain",
+    "linear_least_squares",
+)
+
+FORBIDDEN_PUBLIC_CONFIG_KEYS = {
+    "alpha_candidates",
+    "bootstrap_samples",
+    "c_candidates",
+    "data_role",
+    "expected_fraction",
+    "feature_columns",
+    "features",
+    "folds",
+    "iterations",
+    "kernel",
+    "lag_candidates",
+    "max_estimators",
+    "max_iterations",
+    "method",
+    "metric",
+    "model",
+    "neighbors",
+    "normalize",
+    "normalization",
+    "objective",
+    "operation",
+    "quadrature",
+    "random_seed",
+    "regularization",
+    "replications",
+    "result_metric",
+    "solver_tolerance",
+    "standardize",
+    "tolerance",
+    "vectorizer",
+    "verify",
+}
+
 
 def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
@@ -110,7 +166,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     similarity = report["similarity"]
     profile = report["data_profile"]
     status = "通过" if report["status"] == "passed" else "未通过"
-    split_labels = {"train": "训练", "valid": "验证", "test": "测试"}
+    split_labels = {"train": "训练", "valid": "验证"}
     schema_labels = {
         "wide_table": "宽表",
         "relational_split": "关系拆分",
@@ -126,7 +182,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# 题库分布与重叠审计报告",
         "",
-        "> 本报告统计的是 Protocol Warm-up 之前的公开问题库。`train/valid/test` 表示题目级划分，尚不等同于最终 SFT 样本数量。",
+        "> 本报告统计公开问题库。`train/valid` 表示题目级划分，逐轮样本数量将在轨迹打包后另行统计。",
         "",
         "## 一、总体结论",
         "",
@@ -146,7 +202,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| 划分 | 题目数 | 子族数 | 占比 |",
         "|---|---:|---:|---:|",
     ]
-    for split in ("train", "valid", "test"):
+    for split in ("train", "valid"):
         count = distribution["splits"].get(split, 0)
         families = distribution["families_per_split"].get(split, 0)
         ratio = count / max(report["problem_count"], 1)
@@ -154,7 +210,7 @@ def render_markdown(report: dict[str, Any]) -> str:
 
     lines.extend([
         "",
-        "同一算法或任务子族只属于一个划分，其所有场景和结构变体不会跨集合出现，因此不会发生子族级泄漏。",
+        "训练集覆盖全部算法或任务子族；验证集从训练已覆盖的子族中分层抽样，用于观察同分布泛化和训练稳定性，不承担分布外测试职责。",
         "",
         "## 三、方向分布",
         "",
@@ -226,7 +282,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- 同子族最高相似度：**{similarity['within_family']['max']:.4f}**",
         f"- 同子族 p95 相似度：**{similarity['within_family']['p95']:.4f}**",
         "",
-        "跨子族最高值低于失败阈值，且不存在完全重复题面。允许同一子族保留算法核心定义，但要求场景、结构和目标侧重点均发生变化。",
+        "跨子族最高值低于失败阈值，且不存在完全重复题面。算法族只作为内部生成元数据；模型可见题面只描述问题、输入、目标和要求。",
         "",
         "### 相似度最高的跨子族题对",
         "",
@@ -246,6 +302,7 @@ def render_markdown(report: dict[str, Any]) -> str:
             "- 所有 CSV 均含表头和至少一行数据，字段名无重复。",
             "- 同一子族未跨数据划分。",
             "- 模型可见题面未发现教师身份、隐藏答案、内部评测器或训练过程措辞。",
+            "- 模型可见题面和公开 config 未暴露指定算法、内部评价指标或求解步骤。",
             "- 原始 60 个种子子族全部保留。",
         ])
     if report["warnings"]:
@@ -311,6 +368,9 @@ def audit_problem_bank(
 
     direction_counts = Counter(entry.get("direction") for entry in entries)
     family_counts = Counter(entry.get("family") for entry in entries)
+    public_family_counts = Counter(
+        entry.get("public_family", entry.get("family")) for entry in entries
+    )
     scene_counts = Counter(entry.get("scene") for entry in entries)
     schema_counts = Counter(entry.get("schema") for entry in entries)
     objective_counts = Counter(entry.get("objective") for entry in entries)
@@ -336,19 +396,52 @@ def audit_problem_bank(
     if len(family_counts) < min_families:
         errors.append(f"expected at least {min_families} families, found {len(family_counts)}")
 
-    family_splits: dict[str, set[str]] = defaultdict(set)
     family_scenes: dict[str, set[str]] = defaultdict(set)
     family_schemas: dict[str, set[str]] = defaultdict(set)
     family_objectives: dict[str, set[str]] = defaultdict(set)
     for entry in entries:
         family = entry.get("family", "")
-        family_splits[family].add(entry.get("split", ""))
         family_scenes[family].add(entry.get("scene", ""))
         family_schemas[family].add(entry.get("schema", ""))
         family_objectives[family].add(entry.get("objective", ""))
-    leaking = sorted(family for family, splits in family_splits.items() if len(splits) != 1)
-    if leaking:
-        errors.append(f"families cross data splits: {', '.join(leaking[:10])}")
+    unexpected_splits = sorted(set(split_counts) - {"train", "valid"})
+    if unexpected_splits:
+        errors.append(f"unexpected data splits: {', '.join(unexpected_splits)}")
+    train_families = {
+        entry.get("family", "") for entry in entries if entry.get("split") == "train"
+    }
+    valid_families = {
+        entry.get("family", "") for entry in entries if entry.get("split") == "valid"
+    }
+    missing_train_families = sorted(set(family_counts) - train_families)
+    if missing_train_families:
+        errors.append(
+            "families missing from training split: "
+            + ", ".join(missing_train_families[:10])
+        )
+    valid_only_families = sorted(valid_families - train_families)
+    if valid_only_families:
+        errors.append(
+            "validation families absent from training split: "
+            + ", ".join(valid_only_families[:10])
+        )
+    valid_entries = [entry for entry in entries if entry.get("split") == "valid"]
+    if len(valid_entries) >= len(direction_counts):
+        valid_directions = {entry.get("direction") for entry in valid_entries}
+        missing_valid_directions = sorted(set(direction_counts) - valid_directions)
+        if missing_valid_directions:
+            errors.append(
+                "directions missing from validation split: "
+                + ", ".join(missing_valid_directions)
+            )
+    if len(valid_entries) >= len(schema_counts):
+        valid_schemas = {entry.get("schema") for entry in valid_entries}
+        if valid_schemas != set(schema_counts):
+            errors.append("validation split does not cover every data schema")
+    if len(valid_entries) >= len(objective_counts):
+        valid_objectives = {entry.get("objective") for entry in valid_entries}
+        if valid_objectives != set(objective_counts):
+            errors.append("validation split does not cover every objective type")
     for family, count in family_counts.items():
         expected_axis_coverage = min(count, 4)
         if len(family_scenes[family]) < expected_axis_coverage:
@@ -380,8 +473,9 @@ def audit_problem_bank(
         if problem.get("problem_id") != entry.get("problem_id"):
             errors.append(f"problem id mismatch in {test_path}")
         required_keys = {
-            "problem_id", "title", "language", "background", "task", "input_files",
-            "data_dictionary", "constraints", "required_outputs", "submission_directory", "notes",
+            "problem_id", "title", "language", "background", "problem", "goal", "task",
+            "input_files", "data_dictionary", "constraints", "requirements",
+            "required_outputs", "submission_directory", "notes",
         }
         missing_keys = sorted(required_keys - problem.keys())
         if missing_keys:
@@ -390,6 +484,9 @@ def audit_problem_bank(
         dirty = [term for term in CONTAMINATION_TERMS if term.lower() in public_blob]
         if dirty:
             errors.append(f"contaminating terms in {test_path}: {dirty}")
+        leaked_methods = [term for term in METHOD_LEAKAGE_TERMS if term.lower() in public_blob]
+        if leaked_methods:
+            errors.append(f"method leakage in {test_path}: {leaked_methods}")
         task_csv_rows = 0
         declared_inputs = problem.get("input_files", [])
         input_files_total += len(declared_inputs)
@@ -403,6 +500,20 @@ def audit_problem_bank(
             if path.suffix.lower() == ".csv":
                 csv_files_total += 1
                 errors.extend(validate_csv(path))
+                if path.name == "config.csv":
+                    try:
+                        with path.open("r", encoding="utf-8", newline="") as handle:
+                            keys = {
+                                row.get("parameter", "")
+                                for row in csv.DictReader(handle)
+                            }
+                        leaked_keys = sorted(keys & FORBIDDEN_PUBLIC_CONFIG_KEYS)
+                        if leaked_keys:
+                            errors.append(
+                                f"internal config keys exposed by {path}: {leaked_keys}"
+                            )
+                    except Exception as exc:
+                        errors.append(f"cannot inspect public config {path}: {exc}")
                 try:
                     with path.open("r", encoding="utf-8", newline="") as handle:
                         row_count = max(sum(1 for _ in csv.reader(handle)) - 1, 0)
@@ -431,7 +542,9 @@ def audit_problem_bank(
     for left_index, (left, _, left_grams) in enumerate(task_texts):
         for right, _, right_grams in task_texts[left_index + 1 :]:
             score = jaccard(left_grams, right_grams)
-            if left.get("family") == right.get("family"):
+            left_family = left.get("public_family", left.get("family"))
+            right_family = right.get("public_family", right.get("family"))
+            if left_family == right_family:
                 within_scores.append(score)
             else:
                 cross_scores.append(score)
@@ -474,6 +587,7 @@ def audit_problem_bank(
             "direction_names": dict(sorted(direction_names.items())),
             "families_per_direction": dict(sorted(families_per_direction.items())),
             "families": dict(sorted(family_counts.items())),
+            "public_families": dict(sorted(public_family_counts.items())),
             "scenes": dict(sorted(scene_counts.items())),
             "scene_names": dict(sorted(scene_names.items())),
             "schemas": dict(sorted(schema_counts.items())),
