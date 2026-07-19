@@ -29,14 +29,25 @@ class OpenAICompatibleClient:
         temperature: float,
         top_p: float,
         max_tokens: int,
+        json_schema: dict[str, Any] | None = None,
     ) -> str:
-        body = json.dumps({
+        payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "temperature": temperature,
             "top_p": top_p,
             "max_tokens": max_tokens,
-        }, ensure_ascii=False).encode("utf-8")
+        }
+        if json_schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "agent_action",
+                    "schema": json_schema,
+                    "strict": True,
+                },
+            }
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         last_error: Exception | None = None
         for attempt in range(6):
             request = urllib.request.Request(

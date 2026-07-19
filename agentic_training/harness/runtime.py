@@ -26,6 +26,44 @@ from .workspace import make_workspace
 STATE_VERSION = 3
 
 
+def _same_action(previous: dict[str, Any], current: dict[str, Any]) -> bool:
+    return previous.get("output", {}).get("action") == current
+
+
+def _made_progress(
+    prior_events: list[dict[str, Any]],
+    action: dict[str, Any],
+    observation: dict[str, Any],
+    changed: list[str],
+) -> bool:
+    """Treat repeated observations as evidence, not perpetual progress."""
+    if changed:
+        return True
+    if not observation["ok"]:
+        return False
+    if not prior_events or not _same_action(prior_events[-1], action):
+        return True
+    if action["type"] == "read":
+        return False
+    previous_observation = prior_events[-1].get("environment_result", {})
+    return previous_observation != observation
+
+
+def _add_repeat_hint(
+    prior_events: list[dict[str, Any]],
+    action: dict[str, Any],
+    observation: dict[str, Any],
+) -> None:
+    if action["type"] != "read" or not prior_events or not _same_action(prior_events[-1], action):
+        return
+    stdout = observation.get("results", {}).get("stdout", "").rstrip()
+    hint = (
+        "重复动作提示：这些文件已在上一轮读取，本轮没有获得新的状态。"
+        "请利用已有内容选择修改、运行或结束，不要再次读取相同文件。"
+    )
+    observation["results"]["stdout"] = f"{stdout}\n\n{hint}".strip()
+
+
 class AgentSession:
     """A recoverable task session shared by rollout, replay and evaluation."""
 
@@ -141,6 +179,7 @@ class AgentSession:
             "terminal_detail": "",
             "events_count": 0,
         })
+        prior_events: list[dict[str, Any]] = []
         for event in events:
             output = event["output"]
             observation = event["environment_result"]
@@ -149,7 +188,12 @@ class AgentSession:
                 state["problem"], Path(state["workspace"]),
             )
             state["latest_obs"] = copy.deepcopy(observation)
-            if event.get("files_changed") or observation["ok"]:
+            if _made_progress(
+                prior_events,
+                output["action"],
+                observation,
+                event.get("files_changed", []),
+            ):
                 state["no_progress"] = 0
             else:
                 state["no_progress"] += 1
@@ -159,6 +203,7 @@ class AgentSession:
                 state["terminal_status"] = "no_progress"
             state["turn_id"] = event["turn_id"] + 1
             state["events_count"] += 1
+            prior_events.append(event)
         return state
 
     def current_input(self) -> str:
@@ -214,11 +259,13 @@ class AgentSession:
             prior = observation["results"].get("stdout", "").rstrip()
             message = public_validation_text(validation)
             observation["results"]["stdout"] = f"{prior}\n{message}".strip()
-        REGISTRY.validate_observation(observation)
         stderr = observation.get("results", {}).get("stderr", "")
         if not observation["ok"] and "SandboxViolationError:" in stderr:
             self.store.restore_workspace(self.workspace)
             changed, read_context = [], None
+        made_progress = _made_progress(self.events, action, observation, changed)
+        _add_repeat_hint(self.events, action, observation)
+        REGISTRY.validate_observation(observation)
         event = {
             "turn_id": turn_id,
             "input": current_input,
@@ -246,7 +293,7 @@ class AgentSession:
             raise
         self.state["summary"] = summary
         self.state["latest_obs"] = copy.deepcopy(observation)
-        if changed or observation["ok"]:
+        if made_progress:
             self.state["no_progress"] = 0
         else:
             self.state["no_progress"] += 1

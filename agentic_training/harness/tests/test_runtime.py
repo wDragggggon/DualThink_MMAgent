@@ -13,6 +13,7 @@ from agentic_training.harness import (
     SandboxConfig,
     SchemaValidationError,
     SessionEnvironment,
+    load_probe_fold,
     validate_action_output,
     validate_observation,
     validate_public_artifacts,
@@ -165,6 +166,43 @@ print(f"rows={{len(rows)}}")
         reopened = SessionEnvironment.open(self.root / "environment_session")
         self.assertEqual(reopened.observe()["turn_id"], 1)
         environment.close()
+
+    def test_probe_fold_loader_rejects_changed_problem_manifest(self) -> None:
+        import hashlib
+
+        problem_root = self.root / "problem_bank"
+        task_dir = problem_root / "tasks" / "TASK_0001"
+        task_dir.mkdir(parents=True)
+        (task_dir / "test").mkdir()
+        (task_dir / "test/test.json").write_text(
+            json.dumps({"problem_id": "TASK_0001"}),
+            encoding="utf-8",
+        )
+        manifest_path = problem_root / "manifest.json"
+        manifest_path.write_text(
+            json.dumps({"tasks": [{"problem_id": "TASK_0001"}]}),
+            encoding="utf-8",
+        )
+        digest = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        fold_manifest = problem_root / "probe_folds.json"
+        fold_manifest.write_text(
+            json.dumps({
+                "source_manifest_sha256": digest,
+                "folds": [{"fold_id": "fold_01", "task_ids": ["TASK_0001"]}],
+            }),
+            encoding="utf-8",
+        )
+
+        loaded_manifest, task_ids = load_probe_fold(problem_root, fold_manifest, "fold_01")
+        self.assertEqual(loaded_manifest["source_manifest_sha256"], digest)
+        self.assertEqual(task_ids, ["TASK_0001"])
+
+        manifest_path.write_text(
+            json.dumps({"tasks": [{"problem_id": "TASK_0001"}], "changed": True}),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "changed after probe folds were frozen"):
+            load_probe_fold(problem_root, fold_manifest, "fold_01")
 
     def test_complete_chain_and_resume(self) -> None:
         session = self.create_session()
@@ -349,6 +387,34 @@ print(f"rows={{len(rows)}}")
         self.assertIn("row_2,2", current)
         self.assertNotIn("row_4,4", current)
         self.assertNotIn("row_11,11", current)
+
+    def test_repeated_read_is_counted_as_no_progress(self) -> None:
+        config = RuntimeConfig(
+            max_turns=8,
+            no_progress_limit=3,
+            sandbox=self.config.sandbox,
+        )
+        session = AgentSession.create(
+            self.task, self.root / "repeat_read_session", config=config, overwrite=True
+        )
+        action = {"type": "read", "paths": ["test/data/input.csv"]}
+
+        first = session.step(output(action, "先确认输入结构。"))
+        self.assertTrue(first["environment_result"]["ok"])
+        self.assertEqual(session.state["no_progress"], 0)
+
+        for index in range(3):
+            repeated = session.step(output(action, f"重复读取 {index}。"))
+        self.assertIn(
+            "不要再次读取相同文件",
+            repeated["environment_result"]["results"]["stdout"],
+        )
+        self.assertEqual(session.state["no_progress"], 3)
+        self.assertEqual(session.state["terminal_status"], "no_progress")
+
+        reopened = AgentSession.open(self.root / "repeat_read_session")
+        self.assertEqual(reopened.state["no_progress"], 3)
+        self.assertEqual(reopened.state["terminal_status"], "no_progress")
 
     def test_interrupted_action_rolls_back(self) -> None:
         session = self.create_session()

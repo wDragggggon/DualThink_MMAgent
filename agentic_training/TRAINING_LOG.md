@@ -164,3 +164,18 @@ Protocol Warm-up 数据从原始轨迹生成独立 distilled 层：重建精简�
 - 结论：同分布 token-level 验证持续改善但已接近平台；下一步不继续堆叠同质 SFT，而是建立独立 Probe Set 与 Frozen Benchmark 做 Harness 端到端评估。
 
 完整配置、数据统计、曲线和局限见 [`reports/PROTOCOL_WARMUP_V1_TRAINING_REPORT.md`](reports/PROTOCOL_WARMUP_V1_TRAINING_REPORT.md)。
+
+## 8. PGRT V1 准备与灰度
+
+**完成日期：2026-07-20**
+
+- 算法固定为五折自适应循环：15 个方向、150 个算法或任务子族、每族 3 个实例，共 450 个 Adaptive Probe；每折 90 题并覆盖全部方向。
+- TRACE 新增 PGRT 教师模式，逐轨迹只输出 `skill/error/priority`，再按当前 Fold 的 90 条可用轨迹计算 `<5%/5%-15%/>=15%` 三档优先级。
+- 当前 Fold 的真实失败题只生成原错误复测清单，明确禁止进入 SFT；定向监督使用另一题库的新实例。
+- 每折计划生成 150 至 300 条单步或双步正确轨迹，默认 225 条。教师答案必须由 Runtime 真实执行并通过公开产物和约束门禁。
+- 训练块不设验证 split；按 Assistant 输出 Token 混合 75% 定向新样本和 25% 历史广分布正确回放。
+- 训练后只运行当前 Fold 原失败题和固定 Regression Guard。Guard 共 20 题、5 个 mini-fold；每轮运行其他四折，共 16 题。不额外建立同族新实例泛化集。
+- `agentic_training/pgrt/` 已建立独立配置、可恢复状态机、Token 混合器、repair/guard 构建器、环境检查和默认 dry-run 的短 LoRA 脚本。
+- 离线灰度测试通过：450 题严格分为 `90×5`；225 条定向计划使用不同题库；模拟 TRACE 的 20% strategy/8.89% protocol 分别校准为 high/medium；历史回放实际占 24.92%；正式训练开关和状态机均成功阻止 LoRA 启动。宿主环境检查确认 Base、checkpoint、Swift、system prompt 和两张 GPU 均可用。
+
+本次只验证代码、数据接口和安全门，没有启动 vLLM、教师 API 或正式训练。详细结果见 [`pgrt/GRAY_TEST_REPORT.md`](pgrt/GRAY_TEST_REPORT.md)，方法见 [`../docs/probe_guided_replay_tuning.md`](../docs/probe_guided_replay_tuning.md)。

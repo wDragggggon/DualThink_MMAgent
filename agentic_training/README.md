@@ -2,7 +2,7 @@
 
 本目录从 2026-07-15 起重新建立训练主线。目标是训练一个 4B 中文 Coding Agent，使其能够接收自然语言题目和文件路径，在本地 Harness 中逐步完成可量化的 Python 任务。
 
-旧 checkpoint、训练样本、运行日志和旧评估流水线不再作为当前训练起点。保留的资产只有低重叠公开题目、统一 Agent Runtime、当前协议和可复现的题库生成与审计工具。
+更早的 SFT checkpoint、旧监督样本、分散运行日志和旧评估流水线不再作为当前训练起点。当前只保留 Protocol Warm-up V1 的 `checkpoint-250`、清洁训练数据、低重叠公开题目、统一 Agent Runtime 和可复现的生成与审计工具。
 
 ## 当前协议
 
@@ -33,6 +33,10 @@ agentic_training/
 ├── configs/
 │   └── default.json
 ├── harness/                 # 唯一 Agent Runtime 与测试
+├── evaluation/              # TRACE 轨迹评估、根因诊断与 PGRT 信号
+├── pgrt/                    # 五折 PGRT 控制面、数据混合、Guard 与训练保护
+├── benchmarks/
+│   └── capability_v1/       # 150 道三档独立能力题
 ├── problems/                # 600 道组合式公开题目及审计报告
 │   ├── tasks/TASK_0001...TASK_0600/test/
 │   ├── problems.jsonl
@@ -69,6 +73,29 @@ agentic_training/
 
 当前审计结论：600 个组合全部唯一，原 60 个种子子族覆盖率 60/60，无完全重复题面、无重复数据载荷；跨子族最高字符 4-gram Jaccard 为 0.7860，p95 为 0.4664。完整数字见 `problems/EXPANSION_AUDIT.md`。
 
+Protocol Warm-up 后使用 `benchmarks/capability_v1/` 做独立能力探测。该题库共 150 道，覆盖全部 150 个子族，简单/普通/困难各 50 道；难度元数据不进入模型题面。它与 600 道训练题没有重复组合、完全相同题面或重复公开数据，完整目录与审计见 `benchmarks/capability_v1/TASK_CATALOG.md` 和 `benchmarks/capability_v1/AUDIT.md`。
+
+## TRACE 评估 Agent
+
+`evaluation/` 提供 TRACE（Trajectory Root-Cause and Agent Capability Evaluation）。它在 rollout 结束后结合真实动作、环境反馈、代码、报告和 Quality Gate，输出分维度客观评分、失败链、模型/Runtime 责任归因和中文报告。默认评估完全在本地执行，不依赖外部教师模型；可选语义 Judge 只补充任务理解和策略判断，不覆盖确定性证据。
+
+单条会话评估：
+
+```bash
+python3 -m agentic_training.evaluation evaluate \
+  --session-dir runs/visual_agent/sessions/<session_id>
+```
+
+批量评估：
+
+```bash
+python3 -m agentic_training.evaluation batch \
+  --root runs/visual_agent/sessions \
+  --output-dir runs/trace_evaluation
+```
+
+TRACE 的独立模式保留完整评分与精简 `replay_signal.json`。PGRT 使用单独的教师归因模式，只传递 `skill/error/priority` 三字段，并生成禁止进入训练的原失败复测清单。详细接口见 [evaluation/README.md](evaluation/README.md)。
+
 重建与审计：
 
 ```bash
@@ -95,6 +122,8 @@ python3 tools/problem_expansion/audit_problem_bank.py \
 Protocol Warm-up 不以训练复杂自检器为目标。模型只需理解 Harness 返回的公开检查结果并据此继续或结束，避免把 4B 容量分散到“既求解又重新实现裁判”的任务上。
 
 实现与恢复说明见 [harness/README.md](harness/README.md)，方法设计见 [../docs/probe_guided_replay_tuning.md](../docs/probe_guided_replay_tuning.md)。
+
+PGRT V1 使用 450 题、5 折各 90 题的 Adaptive Probe；每折生成 150 至 300 条不同实例的短轨迹，并按 Assistant 输出 Token 混入 25% 历史正确回放。训练后只重跑原失败题和 16 道 Regression Guard，不另设同族泛化集。独立环境和灰度入口见 [pgrt/README.md](pgrt/README.md)。
 
 ## 最新训练结果
 

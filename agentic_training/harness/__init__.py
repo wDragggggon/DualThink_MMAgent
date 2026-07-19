@@ -1,6 +1,7 @@
 """Stable Agent Runtime public API."""
 
 from .client import OpenAICompatibleClient, extract_json_object
+from .batch import load_probe_fold, run_probe_fold
 from .config import RuntimeConfig, SandboxConfig
 from .errors import HarnessError, ProtocolError, RecoveryError, SchemaValidationError
 from .environment import Environment, SessionEnvironment
@@ -34,4 +35,5 @@ __all__ = [
     "validate_action_output", "validate_observation", "validate_summary",
     "BubblewrapBackend", "DockerBackend", "ExecutionBackend", "ProcessBackend",
     "create_execution_backend",
+    "load_probe_fold", "run_probe_fold",
 ]

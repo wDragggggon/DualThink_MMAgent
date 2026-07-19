@@ -1,224 +1,148 @@
 # 探针引导回放调优
 
-> Probe-Guided Replay Tuning（PGRT）  
-> 面向小型 Agent 模型的块级诊断与监督数据分配方法  
-> 当前状态：设计冻结，等待 Protocol Warm-up 完成后实现控制器  
-> 更新：2026-07-15
+> Probe-Guided Replay Tuning（PGRT）
 
-## 摘要
+## 算法定位
 
-4B Agent 的失败并不来自单一能力：格式、状态转换、代码实现、工具使用、错误恢复和任务交付具有不同的学习速度。固定比例反复做大规模 SFT，容易把 token 花在已经学会的协议上；每轮都运行完整任务、教师审校并重建数据，又会带来很高的运行与维护成本。
-
-PGRT 用一组短、可客观评分、与部署协议一致的 Probe 测量能力缺口，再用少量完整 rollout 捕获多步累积错误。系统只提取每条失败链中的最早关键状态，构造一个小训练块，与稳定 replay 混合后继续训练。它是 SFT 外层的低频控制器，不是一种新损失，也不是在线逐 turn 更新模型。
-
-## 1. 总体路线
+PGRT 是 Protocol Warm-up 之后的自适应监督调优循环。它不改变 SFT 损失函数，也不等同于强化学习；它用当前 checkpoint 在新任务上的真实失败，决定下一小块 LoRA 数据需要补哪些模型能力。
 
 ```text
-Base model
-  -> Protocol Warm-up（只做一次）
-  -> Held-out Probe + 稀疏完整 rollout
-  -> 归因最早关键失败
-  -> 构造小规模 replay block
-  -> 继续短块 SFT
-  -> 再 Probe，提升不足则早停
-  -> Agentic RL
+Protocol Warm-up -> PGRT -> ACD -> TCPO
 ```
 
-Protocol Warm-up 与 PGRT 必须分开：预热先让输出进入可执行状态空间，PGRT 才能观察到真实求解缺口。如果直接用 Base 模型 rollout，错误分布会被非法 JSON 和随机动作主导，不能代表完成预热后的学生模型。
+- Protocol Warm-up 学习 `reason + action` 协议、基本工具使用和完整求解方向。
+- PGRT 从真实错误分布调整监督数据供给，补当前模型最常见的能力缺口。
+- ACD 面向状态判断、策略选择和约束推理的进一步蒸馏。
+- TCPO 在奖励信号可靠后优化不同能力层级的策略。
 
-## 2. 当前 Agent 契约
+PGRT 使用 Adaptive Probe，不使用 Frozen Benchmark。Probe 允许形成开发反馈，但原题不能变成 SFT；Frozen Benchmark 始终隔离，只用于最终公平比较。
 
-### 2.1 输入
+## 原理
 
-模型看到的是 Harness 渲染的自然语言，而不是嵌套状态 JSON：
+### 五折自适应探针
 
-```text
-任务、文件和硬约束
-当前压缩进度和工作文件
-最新环境反馈
-必要时读取的相关源码
-```
+Probe 覆盖 15 个方向、150 个算法或任务子族。每个子族生成 3 个在数据、Schema、场景或目标约束上不同的实例，共 450 题。
 
-这允许实际用户用自然语言描述目标和文件路径，也降低 4B 模型解析多层输入 Schema 的负担。
+利用 `C(5,3)=10`，一个方向的 10 个子族分别对应一种“三折出现组合”：每个子族的 3 个实例进入 5 折中的 3 折。由此得到：
 
-### 2.2 输出
+- 5 个顺序 Fold，每折 90 题；
+- 每折覆盖全部 15 个方向，每个方向 6 个子族；
+- 每个实例只出现一次，每个子族跨 3 折被观察；
+- 每折训练后模型会变化，因此它是顺序自适应探针，不是估计静态模型均值的交叉验证。
+
+### 模型技能归因
+
+TRACE 在 PGRT 模式中汇总真实轨迹、环境反馈、代码和产物证据，再由教师选择一个最早因果错误。技能只包含七个互斥的模型能力：
+
+| Skill | 模型能力 |
+|---|---|
+| `protocol` | 生成合法 JSON、动作类型和动作参数 |
+| `understanding` | 理解题目、字段、文件内容和环境反馈，识别缺少的信息 |
+| `strategy` | 选择满足目标与约束的算法、目标函数或建模方式 |
+| `implementation` | 将策略实现为可解析、可执行且处理边界条件的代码 |
+| `workflow` | 根据已有证据推进有效动作，避免重复、停滞或提前结束 |
+| `debugging` | 根据真实 stderr 定位错误、修改并复跑 |
+| `completion` | 基于真实结果补齐产物、中文报告和结束动作 |
+
+教师对单条轨迹只输出：
 
 ```json
 {
-  "reason": "当前状态 -> 目标差距 -> 动作选择 -> 选择依据与预期反馈",
-  "action": {},
-  "state_delta": "后续仍有用的新事实"
+  "skill": "strategy",
+  "error": "局部贪心不能同时满足全局容量约束。",
+  "priority": "pending"
 }
 ```
 
-动作只有：
+Fold 完成后，TRACE 用该技能错误数除以 90 条可用轨迹，统一覆盖优先级：`<5%=low`、`5%-15%=medium`、`>=15%=high`。正确轨迹为 `skill=none, priority=low`；污染或不可用轨迹为 `skill=none, priority=exclude`。生成器只接受完成频率校准的信号。
 
-- `write`：创建或完整覆盖文件。
-- `read`：读取必要文本文件。
-- `run`：执行命令。
-- `finish`：公开产物检查通过后写报告并结束。
+### 定向回放
 
-Harness 拥有完整状态，模型只输出增量。这样既保留多轮记忆，又不要求模型每轮复述历史。
+当前 Fold 的失败题是错误母本和训练后修复检查，不直接进入监督集。生成器根据 `skill + error + priority` 在另一题库上创建不同实例，并产生 150 至 300 条真实单步或双步样本，默认 225 条。
 
-`reason` 采用自适应推理预算，并固定使用“当前状态 → 目标差距 → 动作选择 → 选择依据与预期反馈”的因果顺序。简单状态无需冗长展开；算法选择、错误归因、约束冲突和结果取舍可以使用更长的局部推理。训练关注推理是否从状态和目标差距正确导向动作，而不是句数或字数本身。
-
-### 2.3 能力边界
-
-模型负责求解、代码和下一动作决策。Harness 负责 Schema、沙箱、状态、原始执行反馈、文件登记和轻量公开产物检查。学生不需要重新实现一套完整裁判；复杂最优性或隐藏答案只属于隔离评估系统。
-
-## 3. Protocol Warm-up
-
-### 3.1 目标
-
-Warm-up 只建立最低限度的 Agent 行为：
-
-1. 稳定输出合法 JSON。
-2. 每轮只执行一个合法动作。
-3. 能从自然语言状态判断 `write/read/run/finish`。
-4. 简单任务能进入核心求解并生成可运行代码。
-5. 失败时能读取相关源码、做一次直接修复并复跑。
-6. 没有执行证据时不提前结束。
-
-它不负责把 4B 模型训练成高级代码审查器、通用定理证明器或优化算法裁判。
-
-### 3.2 数据建议
-
-- 60% 至 70%：正确的常规单步状态转换和简单求解。
-- 15% 至 20%：真实执行错误后的直接恢复。
-- 10% 至 15%：公开检查未通过后的继续修改。
-- 5% 至 10%：有充分证据时结束，及证据不足时拒绝结束。
-
-同一题的所有状态窗口必须在同一 split。以单步样本为主，少量两步样本表达局部闭环，不监督冗长完整对话。
-
-### 3.3 退出条件
-
-至少同时观察：
-
-- JSON Schema 合法率。
-- Action 合法率。
-- 状态转换准确率。
-- 简单任务核心求解进入率。
-- 简单任务完成率。
-- 无证据提前结束率。
-
-当格式已经稳定时停止增加格式样本。是否进入 PGRT 由 held-out Probe 决定，而不是仅凭训练 loss。
-
-## 4. Probe 设计
-
-Probe 是只测一个主要能力的短状态题。输入格式与部署完全一致，但不要求每个 Probe 完成整道复杂任务。
-
-第一版能力桶保持五类：
-
-| 能力桶 | 测量内容 | 首选评分 |
-|---|---|---|
-| `protocol` | JSON 与 Action Schema | 确定性 Schema |
-| `transition` | 当前状态的下一动作 | 状态断言 |
-| `core_solving` | 算法方向和短代码 | 单元测试或公开性质 |
-| `recovery` | 从真实错误恢复并复跑 | 重放结果 |
-| `evidence` | 是否满足结束条件 | 轨迹证据规则 |
-
-每个 Probe 只设一个主要归因目标。Diagnostic Probe 可以产生训练候选；Held-out Probe 只用于调权和早停，绝不进入训练。
-
-## 5. 稀疏完整 Rollout
-
-短 Probe 无法观察错误累积，所以每个训练块后分层抽取少量新题做完整 rollout。完整轨迹主要回答：
-
-- 模型是否进入核心求解，而不是循环读取或检查。
-- Summary 压缩后是否仍记得关键进度。
-- 多次工具反馈后是否出现动作循环。
-- 报告是否与真实执行证据一致。
-
-每条失败链只保留最早造成后续偏离的状态。例如模型在获得字段后再次重复数据分析，那么训练该次错误决策，不重复收集后面的最大轮数失败。
-
-## 6. 回放块构建
-
-### 6.1 候选来源
-
-- 当前 Probe 的最早关键失败。
-- 少量完整 rollout 的最早关键失败。
-- 历史已验证且仍需要防遗忘的稳定样本。
-
-候选必须经过 Schema 校验和实际 Harness 重放。教师可以修正动作，但修正后的代码必须真实执行，不能只靠文字判断。
-
-### 6.2 优先级
-
-对能力桶 `i`：
+问题生成和解题采用异步生产消费：GPT-5.6 生成不同实例，GPT-5.4 完整解题；若真实执行失败或公开约束未通过，由 GPT-5.6 修正后重新执行。无论教师文字是否看似正确，只有同时满足以下条件才能抽取短轨迹：
 
 ```text
-gap_i = max(0, target_i - heldout_score_i)
-
-priority_i = gap_i
-           * blocking_i
-           * severity_i
-           * confidence_i
-           * novelty_i
+不同于 Probe 原题
+AND 完整教师轨迹真实执行
+AND Harness 质量门通过
+AND 公开约束与产物检查通过
+AND 最多抽取一个动作或两个连续动作
+AND 私有技能和错误描述未进入模型上下文
 ```
 
-- `blocking`：是否阻塞后续能力被观测。
-- `severity`：失败是否导致任务整体不可完成。
-- `confidence`：Probe 数量与评分可靠性。
-- `novelty`：候选是否补充新状态，而非重复模板。
+`debugging` 样本必须来自新实例上的真实“运行失败 -> 修改 -> 成功复跑”，不得伪造 traceback。生成后的定向样本按 Assistant 输出 Token 计量占 75%，历史广分布正确样本占 25%；不按样本条数近似，也不为每折建立 SFT 验证 split。
 
-权重变化应有限，例如单块相对上一块不超过 10 个百分点，防止小样本噪声让课程剧烈摆动。
+### 训练后判定
 
-### 6.3 混合
+每折短 LoRA 后只运行两类检查：
 
-每个块由三部分组成：
+1. **原错误修复集**：重跑当前 Fold 中真实失败的题，检查原错误是否消失；这些题始终禁止进入 SFT。
+2. **Regression Guard**：另行冻结 20 道代表题并拆成 5 个 4 题 mini-fold。训练 Fold A 后跳过 guard A，只运行 B-E，共 16 题；其他 Fold 同理。
+
+不再额外构建“同族新实例泛化集”。下一 Adaptive Fold 的 90 个新实例本身承担新分布检验，避免重复评估成本。目标错误明显改善且 Guard 无显著回退时接受 checkpoint；否则调整配额或回滚。
+
+## 落地
+
+独立环境位于 `agentic_training/pgrt/`，配置默认关闭正式训练。一个 Fold 的执行顺序为：
 
 ```text
-稳定 replay + 当前薄弱能力 + 新鲜真实失败
+1. 当前 checkpoint rollout 90 题
+2. TRACE + 教师归因 skill/error
+3. 按 Fold 频率校准 priority
+4. 生成不同实例和 150-300 条正确短轨迹
+5. Harness 重放、污染和重复审计
+6. 按输出 Token 混合 75% 定向 + 25% 历史
+7. 短 LoRA 续训
+8. 重跑原失败题
+9. 运行其他四个 Guard mini-fold，共 16 题
+10. 接受或回滚 checkpoint
 ```
 
-稳定 replay 防止协议遗忘；薄弱能力获得主要增量；新鲜失败保持与当前模型分布一致。不要把错误频次直接当采样权重，因为前置协议错误会遮蔽后续能力。
+初始化与非训练灰度测试：
 
-## 7. Swift 实现
+```bash
+python3 -m agentic_training.pgrt.controller init \
+  --root runs/pgrt/cycle_001 \
+  --config agentic_training/pgrt/configs/cycle_v1.json
 
-Swift 继续负责单个训练块的 LoRA SFT。项目需要自行实现一个轻量外层控制脚本，依次完成：
-
-1. 选择当前 checkpoint。
-2. 调用 Harness 并发运行 Probe。
-3. 聚合能力桶指标和置信信息。
-4. 必要时运行稀疏完整 rollout。
-5. 提取最早关键状态并重放教师修正。
-6. 生成下一块 `train.jsonl` 和 mixture manifest。
-7. 调用 Swift 训练固定步数。
-8. 复测 held-out Probe，并决定继续或停止。
-
-不需要修改 Swift 内部优化器，也不需要做逐 step 动态 Dataloader。块级控制已经能取得大部分自适应收益，同时保持实现可审计。
-
-建议每个块保存：
-
-```text
-block_001/
-  checkpoint_ref.json
-  probe_results.jsonl
-  capability_summary.json
-  rollout_manifest.json
-  replay_candidates.jsonl
-  mixture.json
-  train.jsonl
-  training_metrics.jsonl
+python3 -m agentic_training.pgrt.gray_test --overwrite
 ```
 
-## 8. 早停与安全边界
+Probe 题库与五折：
 
-满足任一条件停止 PGRT：
+```bash
+python3 tools/problem_expansion/generate_problem_bank.py \
+  --output-root runs/pgrt/cycle_001/adaptive_probe \
+  --count 450 --seed 20260720 --overwrite
 
-- 连续两个训练块的 held-out 综合提升低于最小阈值。
-- 前置能力改善但完整任务完成率下降。
-- 协议或安全回归超过容忍值。
-- 某能力桶已达目标，继续增加该类样本没有收益。
-- 达到预设训练 token、GPU 时间或块数预算。
+python3 tools/problem_expansion/generate_probe_folds.py \
+  --problem-root runs/pgrt/cycle_001/adaptive_probe \
+  --folds 5 --strategy pgrt_incidence --role adaptive_probe
+```
 
-最终独立评估不能参与采样、选 checkpoint 或早停。所有模型可见训练物料都必须经过污染扫描，避免出现内部评估术语、隐藏资产路径或未经执行的成功结论。
+TRACE PGRT 模式：
 
-## 9. 最近实现顺序
+```bash
+python3 -m agentic_training.evaluation pgrt-batch \
+  --root runs/pgrt/cycle_001/fold_01/rollout \
+  --output-dir runs/pgrt/cycle_001/fold_01/trace \
+  --teacher-base-url http://127.0.0.1:8012/v1 \
+  --teacher-model teacher --teacher-concurrency 6
+```
 
-1. 完成自然语言 Protocol Warm-up 数据生成器。
-2. 建立五类短 Probe 和确定性评分器。
-3. 从 Base 模型训练首个可诊断 checkpoint。
-4. 实现一个只跑一次循环的 PGRT 控制器。
-5. 比较固定比例续训与 PGRT 一轮续训。
-6. 只有 held-out 和完整任务均有提升时才扩展到多块训练。
+它生成 `PGRT_SKILL_DISTRIBUTION.json`、逐题 `PGRT_SIGNAL.json` 和只用于复测的 `PGRT_REPAIR_MANIFEST.json`。生成器随后在新 seed 题库上建立私有计划、完整执行教师答案，并分别保存模型可见短轨迹和私有技能索引。
 
-这一路线把主要工程成本放在可复用的 Harness、Probe 和数据审计上，而不是反复维护大规模逐 turn 教师流水线。
+训练块使用目标模型 tokenizer 统计 Assistant 输出 Token。正式训练必须同时显式打开配置中的 `formal_training_enabled` 和环境变量 `PGRT_EXECUTE_TRAINING=1`；默认脚本只进行 dry-run。
+
+## 作用
+
+PGRT 把“下一轮继续训什么”从人工猜测变为当前模型真实错误驱动的低成本闭环：
+
+1. **对症供给**：样本配额来自当前 Fold 的真实技能错误频率。
+2. **保持广度**：每轮保留 25% 历史正确输出 Token，降低短块训练遗忘。
+3. **控制成本**：教师只做三字段归因，监督只保留 1 至 2 个真实动作，回归检查固定为 16 题。
+4. **保证证据**：教师答案必须由同一 Runtime 执行并通过公开门禁，不能用文字声明正确。
+5. **隔离评估**：Adaptive Probe 原题不进训练，Frozen Benchmark 不进入循环。
+
+PGRT 的目标是提升协议稳定后的 4B Agent 端到端成功率和能力覆盖，不保证突破模型容量上限，也不替代 ACD 的推理蒸馏或 TCPO 的策略优化。

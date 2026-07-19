@@ -20,9 +20,11 @@ from typing import Any
 try:
     from .audit_problem_bank import audit_problem_bank, write_report
     from .catalog import DIRECTIONS, GENERIC_OBJECTIVES, SCENES, SCHEMA_VARIANTS, validate_catalog
+    from .trajectory_scenarios import write_trajectory_plan
 except ImportError:  # Support direct script execution.
     from audit_problem_bank import audit_problem_bank, write_report
     from catalog import DIRECTIONS, GENERIC_OBJECTIVES, SCENES, SCHEMA_VARIANTS, validate_catalog
+    from trajectory_scenarios import write_trajectory_plan
 
 
 DEFAULT_OUTPUT = Path("agentic_training/problems")
@@ -432,6 +434,12 @@ FAMILY_PUBLIC_FIELD_OVERRIDES = {
     "spring_mass_energy": {"mass", "length", "spring_constant"},
     "thermal_energy_balance": {"mass", "temperature_left", "temperature_right"},
     "orbital_velocity": {"length"},
+    "convex_hull": {"x", "y"},
+    "point_in_polygon": {"x", "y", "polygon_id", "vertex_order", "query_x", "query_y"},
+    "polygon_area": {"x", "y", "polygon_id", "vertex_order"},
+    "nearest_site": {"x", "y", "query_x", "query_y"},
+    "coordinate_transform": {"x", "y"},
+    "obstacle_path": {"x", "y", "polygon_id", "vertex_order"},
     "longest_increasing_subsequence": {"sequence"},
     "matrix_chain_order": {"sequence"},
     "prefix_sum_queries": {"sequence"},
@@ -1618,6 +1626,7 @@ def generate(output_root: Path, count: int, seed: int, overwrite: bool) -> dict[
                 entry["seed_source_problem_id"] = seed_sources[entry["family"]]
             entries.append(entry)
         write_manifest(staging, entries, seed, seed_families, seed_sources)
+        write_trajectory_plan(staging, entries, seed)
         report = audit_problem_bank(
             staging,
             expected_count=count,

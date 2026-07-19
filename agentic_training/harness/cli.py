@@ -8,9 +8,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .client import OpenAICompatibleClient, extract_json_object
+from .batch import run_probe_fold
+from .client import OpenAICompatibleClient
 from .config import RuntimeConfig, SandboxConfig
-from .errors import HarnessError, ProtocolError, RecoveryError
+from .errors import HarnessError, RecoveryError
+from .rollout import run_model_session
 from .runtime import AgentSession
 from .sandbox import CommandSandbox
 from .schemas import REGISTRY
@@ -112,54 +114,43 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_rollout(args: argparse.Namespace) -> int:
-    session = AgentSession.create(
-        args.task_dir, args.session_dir,
-        config=_runtime_config(args), overwrite=args.overwrite,
-    )
     client = OpenAICompatibleClient(args.base_url, args.model, args.api_key)
     system_prompt = args.system_prompt.read_text(encoding="utf-8")
-    invalid_attempts = []
-    while (
-        session.state["terminal_status"] == "running"
-        and session.state["turn_id"] < session.config.max_turns
-    ):
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": session.current_input()},
-        ]
-        output = None
-        for retry in range(2):
-            raw = client.complete(
-                messages, temperature=args.temperature if retry == 0 else 0.0,
-                top_p=args.top_p, max_tokens=args.max_tokens,
-            )
-            try:
-                candidate = extract_json_object(raw)
-                REGISTRY.validate_action(candidate)
-                output = candidate
-                break
-            except (ValueError, json.JSONDecodeError, HarnessError) as exc:
-                invalid_attempts.append({"turn_id": session.state["turn_id"], "retry": retry, "error": str(exc), "raw": raw[:4000]})
-                messages.extend([
-                    {"role": "assistant", "content": raw},
-                    {"role": "user", "content": f"上一输出无法执行：{exc}。状态不变，只重新输出一个符合 schema 的 JSON 对象。"},
-                ])
-        if output is None:
-            session.mark_terminal("schema_failure", "model failed schema correction")
-            break
-        try:
-            session.step(output)
-        except ProtocolError as exc:
-            invalid_attempts.append({"turn_id": session.state["turn_id"], "error": str(exc), "output": output})
-            session.mark_terminal("protocol_failure", str(exc))
-    if session.state["terminal_status"] == "running":
-        session.mark_terminal("max_turns", "configured turn limit reached")
-    trajectory = session.trajectory()
-    trajectory["invalid_attempts"] = invalid_attempts
-    output_path = args.session_dir / "trajectory.json"
-    output_path.write_text(json.dumps(trajectory, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    trajectory = run_model_session(
+        task_dir=args.task_dir,
+        session_dir=args.session_dir,
+        client=client,
+        system_prompt=system_prompt,
+        config=_runtime_config(args),
+        temperature=args.temperature,
+        top_p=args.top_p,
+        max_tokens=args.max_tokens,
+        overwrite=args.overwrite,
+    )
     _print(trajectory)
     return 0 if trajectory["quality_gate"]["passed"] else 1
+
+
+def cmd_batch_rollout(args: argparse.Namespace) -> int:
+    manifest = run_probe_fold(
+        problem_root=args.problem_root,
+        fold_manifest_path=args.fold_manifest,
+        fold_id=args.fold_id,
+        session_root=args.session_root,
+        base_url=args.base_url,
+        model=args.model,
+        api_key=args.api_key,
+        system_prompt=args.system_prompt.read_text(encoding="utf-8"),
+        runtime_config=_runtime_config(args),
+        checkpoint_ref=args.checkpoint_ref,
+        concurrency=args.concurrency,
+        temperature=args.temperature,
+        top_p=args.top_p,
+        max_tokens=args.max_tokens,
+        overwrite=args.overwrite,
+    )
+    _print(manifest)
+    return 1 if manifest["infrastructure_failure_count"] else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -234,6 +225,24 @@ def build_parser() -> argparse.ArgumentParser:
     rollout.add_argument("--overwrite", action="store_true")
     add_runtime_flags(rollout)
     rollout.set_defaults(func=cmd_rollout)
+
+    batch_rollout = sub.add_parser("batch-rollout", help="run one frozen adaptive-probe fold")
+    batch_rollout.add_argument("--problem-root", type=Path, required=True)
+    batch_rollout.add_argument("--fold-manifest", type=Path, required=True)
+    batch_rollout.add_argument("--fold-id", required=True)
+    batch_rollout.add_argument("--session-root", type=Path, required=True)
+    batch_rollout.add_argument("--base-url", required=True)
+    batch_rollout.add_argument("--model", required=True)
+    batch_rollout.add_argument("--checkpoint-ref", default="")
+    batch_rollout.add_argument("--api-key", default="EMPTY")
+    batch_rollout.add_argument("--system-prompt", type=Path, required=True)
+    batch_rollout.add_argument("--concurrency", type=int, default=4)
+    batch_rollout.add_argument("--temperature", type=float, default=0.1)
+    batch_rollout.add_argument("--top-p", type=float, default=0.9)
+    batch_rollout.add_argument("--max-tokens", type=int, default=3072)
+    batch_rollout.add_argument("--overwrite", action="store_true")
+    add_runtime_flags(batch_rollout)
+    batch_rollout.set_defaults(func=cmd_batch_rollout)
     return parser
 
 

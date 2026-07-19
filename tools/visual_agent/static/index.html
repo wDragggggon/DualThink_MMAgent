@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Runtime Console</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-block">
+      <span class="brand-mark" aria-hidden="true">AR</span>
+      <div>
+        <h1>Agent Runtime Console</h1>
+        <p id="model-name">正在读取模型配置</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <label class="session-picker-label" for="session-picker">历史会话</label>
+      <select id="session-picker" class="session-picker" aria-label="历史会话">
+        <option value="">新会话</option>
+      </select>
+      <div id="model-status" class="status-pill offline"><span class="status-dot"></span><span>模型离线</span></div>
+    </div>
+  </header>
+
+  <main class="workspace-grid">
+    <aside class="task-panel panel">
+      <div class="panel-heading">
+        <div>
+          <span class="eyebrow">TASK INPUT</span>
+          <h2>任务配置</h2>
+        </div>
+        <button id="reset-button" class="icon-button" type="button" title="清空任务" aria-label="清空任务">↺</button>
+      </div>
+
+      <form id="task-form">
+        <label for="task-title">标题</label>
+        <input id="task-title" name="title" value="交互式 Python 求解任务" maxlength="200">
+
+        <label for="task-problem">问题描述</label>
+        <textarea id="task-problem" name="problem" rows="7" required placeholder="描述背景、已知条件和需要解决的问题"></textarea>
+
+        <label for="task-goal">目标</label>
+        <textarea id="task-goal" name="goal" rows="3" required placeholder="明确需要计算、预测或优化的结果"></textarea>
+
+        <label for="task-files">服务器文件路径</label>
+        <textarea id="task-files" name="input_paths" rows="3" spellcheck="false" placeholder="每行一个文件路径"></textarea>
+
+        <label for="task-constraints">硬约束</label>
+        <textarea id="task-constraints" name="constraints" rows="4" placeholder="每行一项约束"></textarea>
+
+        <details class="advanced-settings">
+          <summary>输出与运行设置</summary>
+          <div class="settings-grid">
+            <label for="result-path">结果路径</label>
+            <input id="result-path" value="submission/results.csv" spellcheck="false">
+            <label for="result-fields">结果字段</label>
+            <input id="result-fields" placeholder="例如：case_id,result" spellcheck="false">
+            <label for="report-path">报告路径</label>
+            <input id="report-path" value="submission/report.md" spellcheck="false">
+            <label for="max-turns">最大轮数</label>
+            <input id="max-turns" type="number" min="2" max="40" step="1" value="16">
+          </div>
+        </details>
+
+        <div id="form-error" class="form-error" role="alert"></div>
+        <button id="start-button" class="primary-button" type="submit"><span aria-hidden="true">▶</span><span>开始求解</span></button>
+      </form>
+    </aside>
+
+    <section class="trace-panel panel">
+      <div class="trace-toolbar">
+        <div>
+          <span class="eyebrow">LIVE TRAJECTORY</span>
+          <h2 id="trace-title">等待任务</h2>
+        </div>
+        <div class="trace-controls">
+          <span id="turn-counter" class="counter">0 / 0</span>
+          <button id="cancel-button" class="secondary-button" type="button" disabled><span aria-hidden="true">■</span><span>停止</span></button>
+        </div>
+      </div>
+
+      <div class="progress-track" aria-hidden="true"><div id="progress-bar" class="progress-bar"></div></div>
+      <div id="phase-strip" class="phase-strip idle">
+        <span id="phase-icon" class="phase-icon">○</span>
+        <div>
+          <strong id="phase-label">尚未开始</strong>
+          <span id="phase-detail">提交一个任务后，这里会显示逐轮执行过程。</span>
+        </div>
+      </div>
+
+      <div id="trace-empty" class="empty-state">
+        <div class="empty-diagram" aria-hidden="true">
+          <span>问题</span><i></i><span>决策</span><i></i><span>执行</span><i></i><span>结果</span>
+        </div>
+      </div>
+      <ol id="timeline" class="timeline" aria-live="polite"></ol>
+    </section>
+
+    <aside class="result-panel panel">
+      <div class="panel-heading compact">
+        <div>
+          <span class="eyebrow">SESSION OUTPUT</span>
+          <h2>运行结果</h2>
+        </div>
+        <span id="terminal-badge" class="terminal-badge idle">等待</span>
+      </div>
+
+      <section class="runtime-summary">
+        <div class="metric"><span>会话</span><strong id="session-id">-</strong></div>
+        <div class="metric"><span>耗时</span><strong id="elapsed-time">00:00</strong></div>
+        <div class="metric"><span>质量门</span><strong id="quality-gate">-</strong></div>
+      </section>
+
+      <section class="file-section">
+        <div class="section-title"><h3>工作文件</h3><span id="file-count">0</span></div>
+        <ul id="file-list" class="file-list"><li class="muted">暂无文件</li></ul>
+      </section>
+
+      <div class="tabs" role="tablist" aria-label="结果视图">
+        <button class="tab active" data-tab="report" role="tab" aria-selected="true">报告</button>
+        <button class="tab" data-tab="result" role="tab" aria-selected="false">结果</button>
+        <button class="tab" data-tab="raw" role="tab" aria-selected="false">轨迹</button>
+      </div>
+      <section id="tab-report" class="tab-content active" role="tabpanel"><div class="result-empty">最终报告将在任务完成后显示。</div></section>
+      <section id="tab-result" class="tab-content" role="tabpanel"><div class="result-empty">结果文件尚未生成。</div></section>
+      <section id="tab-raw" class="tab-content" role="tabpanel"><div class="result-empty">暂无轨迹。</div></section>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

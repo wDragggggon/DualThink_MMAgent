@@ -160,6 +160,24 @@ python -m agentic_training.harness rollout \
   --system-prompt agentic_training/prompts/system_prompt.md
 ```
 
+PGRT 对冻结的 Probe Fold 执行并发 rollout：
+
+```bash
+python -m agentic_training.harness batch-rollout \
+  --problem-root agentic_training/probes/pgrt_cycle_001 \
+  --fold-manifest agentic_training/probes/pgrt_cycle_001/probe_folds.json \
+  --fold-id fold_01 \
+  --session-root runs/pgrt/cycle_001/fold_01/sessions \
+  --base-url http://127.0.0.1:8000/v1 \
+  --model student-model \
+  --checkpoint-ref checkpoint_0 \
+  --system-prompt agentic_training/prompts/system_prompt.md \
+  --concurrency 6 \
+  --sandbox docker
+```
+
+批量入口先校验题库清单哈希，再为每个任务创建独立会话。已有 `trajectory.json` 默认复用，适合中断续跑；`--overwrite` 才会重跑。`RUN_MANIFEST.json` 区分任务质量失败与基础设施失败，并记录 Fold、模型和 checkpoint 来源。
+
 若动作执行期间进程中断，普通 `open/input/step` 会拒绝继续。确认接受回滚后执行：
 
 ```bash
